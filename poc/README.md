@@ -21,6 +21,10 @@ $env:PL_TOKEN = '<firm_api_token>'   # ou charger depuis ../.env
 | `pl_link.py` | Prouve la jointure **`piece_number` == `PieceRef`** (justif ↔ écriture ↔ FEC) |
 | `pl_ratelimit.py` | Mesure le rate limit : **par token**, 25 req/5 s |
 | `pl_settings.py` | Paramètres entreprise : paramétrage comptable OK, métadonnées fiscales absentes |
+| `pl_changelog.py` | Localise l'endpoint changelog + prouve le **lettrage** (`EcritureLet`) |
+| `pl_changelog_probe2.py` | Confirme le canal **Company API v2** (`X-Company-Id`) + scopes par ressource |
+| `pl_changelog_v2.py` | Changelog v2 : **pagination curseur**, ordre chrono, opérations |
+| `pl_changelog_startdate.py` | `start_date` = date-time ISO8601 + **rétention 28 j pile** |
 
 ## Sorties
 

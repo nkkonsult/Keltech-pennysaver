@@ -62,17 +62,24 @@ tout de suite (YAGNI).
 - **Idéalement au nom du client** (données chez lui, Keltech opère le flux) → argument souveraineté.
 - Arborescence : `{cabinet}/{dossier}/{exercice}/fec_*.txt` et `.../justificatifs/{PieceRef}__...pdf`.
 - **Ne pas stocker les fichiers sur le VPS** : streamer PennyLane → S3. Le VPS ne garde que
-  l'état SQLite + logs → VPS **jetable**.
+  l'état en base + logs → VPS **jetable** (l'état vit dans PostgreSQL, lui-même sauvegardé).
 - Variante **NAS** (chez le cabinet) possible : retire le coût S3 récurrent, ajoute un matériel
   one-shot ; WORM plus difficile à garantir qu'avec Object Lock.
 
-## État & index (SQLite)
+## État & index (PostgreSQL)
+
+> **Décision (08/07/2026)** : la persistance passe de SQLite à **PostgreSQL via EF Core**.
+> Raison : robustesse en concurrence/volume (backfill + changelog + UI Blazor sur le même état),
+> et un provider EF Core reste changeable. **Contrepartie assumée** : chaque instance porte un
+> serveur Postgres à héberger/sauvegarder → le VPS n'est plus « jetable » au sens strict, mais
+> **la source de vérité reste S3** (Postgres = cache de travail reconstructible par re-scan/manifest).
 
 - Checkpoints/curseurs de reprise, dernier `processed_at` des changelogs, déduplication.
 - **Index des liens** : `PieceRef → fichier PDF`, avec `sha256` (intégrité) + métadonnées
   (`invoice_number`, `ecriture_num`, date, journal, tiers, montant).
-- **Miroir régulier du SQLite (ou d'un manifest) sur S3** → un VPS perdu se reconstruit depuis S3.
-  **Source de vérité = S3**, le SQLite est un cache de travail.
+- **Miroir régulier d'un manifest sur S3** → un état perdu se reconstruit depuis S3.
+  **Source de vérité = S3**, Postgres est un cache de travail.
+- Accès EF Core **provider-agnostique** : basculer SQLite ↔ Npgsql ne doit pas toucher la logique métier.
 
 ## Sécurité (non négociable)
 
@@ -89,7 +96,8 @@ tout de suite (YAGNI).
 ## Stack pressentie
 
 - **.NET 10** (cross-platform Win/Linux, self-contained, Worker Service → Windows Service / systemd,
-  SQLite via EF Core, SDK S3). Cohérent avec les compétences de l'équipe.
+  **PostgreSQL via EF Core**, **AWSSDK.S3** avec endpoint custom pour OVH/Scaleway). Cohérent avec
+  les compétences de l'équipe. **UI Blazor Server** pour la config (ajout client → cabinets/tokens → S3).
 - Packaging **Docker** versionné dès la V1 → « reproduire » = redéployer, et MAJ centralisée
   (indispensable vu les **breaking changes API PennyLane de juillet 2026**).
 - Alternative envisagée : Go (binaire unique) — écartée pour rester sur .NET.

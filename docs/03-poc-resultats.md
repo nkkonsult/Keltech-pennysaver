@@ -89,7 +89,8 @@ Script : `poc/pl_poc_pieces2.py`, `poc/pl_poc_pieces.py`.
 - Deux clés : **`piece_number`** (= `PieceRef`, clé technique de jointure) et **`invoice_number`**
   (`F-2026-257`, numéro lisible, présent dans le nom de fichier).
 - **Lettrage** (`EcritureLet` / `DateLet` dans le FEC) : permet de chaîner facture ↔ règlement.
-  **Pas encore vérifié** (les pièces test étaient des ventes non réglées) → à confirmer sur un cas lettré.
+  ✅ **Confirmé** (cf. §8) : un même code `EcritureLet` relie plusieurs écritures de journaux
+  différents (achat ↔ banque). Chaînage déterministe.
 
 **Convention de nommage retenue** pour la sauvegarde :
 `{PieceRef}__{invoice_number}__{tiers}.pdf` + un **index** `index_pieces.csv`
@@ -156,6 +157,114 @@ Script : `poc/pl_settings.py`.
 
 ---
 
+## 7. Changelogs / synchro incrémentale ✅ (la dernière brique)
+
+Testé le **08/07/2026** (scripts `poc/pl_changelog*.py`). C'était le dernier point non prouvé
+(cf. `04-architecture.md` §« Diff quotidien »).
+
+### 7.1 Le canal = **Company API v2**, pas la Firm API
+
+Notre token Firm **fonctionne** sur la Company API v2. C'est **là** que vivent les changelogs :
+
+```
+GET https://app.pennylane.com/api/external/v2/changelogs/{resource}
+Headers : Authorization: Bearer <token>   +   X-Company-Id: <company_id>
+```
+
+- Le header **`X-Company-Id`** est **obligatoire** (sans lui → `400 Missing company id`).
+- Sous la **Firm API** (`/firm/v1/companies/{id}/changelogs/{resource}`), l'endpoint existe mais
+  **partiel** : seul `ledger_entry_lines` répond 200 (scope `ledger_entries` qu'on a) ; les autres
+  ressources sont **403 (scope)** ou **404 (non exposées)**. → **On utilise la v2**, qui couvre tout.
+
+> Remarque scope notable : le changelog v2 de `customer_invoices` / `supplier_invoices` renvoie
+> **200 avec des données** alors que l'accès **direct** à ces ressources est **403** sur le même token.
+> Le changelog n'expose que des **métadonnées d'événement** (id + operation + timestamps), pas le
+> contenu métier — d'où un contrôle de scope plus permissif.
+
+### 7.2 Ressources couvertes (avec le token de test actuel)
+
+| Ressource | v2 changelog | Note |
+|---|---|---|
+| `customer_invoices` | ✅ 200 | events `insert` vus |
+| `supplier_invoices` | ✅ 200 | events `update` vus (257) |
+| `customers` | ✅ 200 | 0 event sur ce dossier |
+| `suppliers` | ✅ 200 | events `update` vus |
+| `ledger_entry_lines` | ✅ 200 | events `insert` vus (le cœur : lignes d'écriture) |
+| `transactions` | ✅ 200 | 0 event sur ce dossier |
+| `products` | 🔒 403 | manque scope `products:readonly` |
+
+→ **6/7 ressources accessibles** avec le token de test ; `products` nécessitera un scope en prod (P2).
+
+### 7.3 Structure, opération, pagination, ordre
+
+Chaque item d'événement :
+```json
+{ "id": 94742878007296, "operation": "insert",
+  "created_at": "2026-06-11T03:06:38.330561Z",
+  "updated_at": "2026-06-11T03:06:38.331394Z",
+  "processed_at": "2026-06-11T03:06:39.645785Z" }
+```
+- **`operation`** : `insert` et `update` **observés en vrai**. (`delete` : champ prévu par le modèle
+  mais aucun cas sur le compte test — à confirmer si une suppression survient en prod.)
+- **`id`** = identifiant de la **ressource** concernée (pour aller la relire), pas de l'événement.
+- **Pagination curseur** : réponse = `{ "items": [...], "has_more": bool, "next_cursor": "..." }`.
+  Suivi validé sur **13 pages / 257 events** (supplier_invoices) sans accroc.
+- **Ordre chronologique croissant** confirmé (`processed_at` croît de page en page) → on consomme
+  jusqu'à `has_more=false` et on **mémorise le dernier `processed_at`/cursor** comme checkpoint.
+
+### 7.4 Paramètre `start_date` + **rétention réelle : 28 jours pile** ⚠️
+
+- `start_date` attend un **date-time ISO 8601 complet** (`2026-07-01T00:00:00Z`). Une **date seule**
+  (`2026-07-01`) est **rejetée en 400** `InvalidDateTimeFormat`.
+- **Rétention mesurée au jour près** (dichotomie sur `supplier_invoices`, le 08/07/2026) :
+
+  | `start_date` (jours en arrière) | Réponse |
+  |---|---|
+  | −14 j, −21 j, −25 j, **−28 j** | **200 OK** |
+  | **−29 j**, −30 j, −35 j, −45 j, −60 j | **422 `Start date is too old`** |
+
+  → **Fenêtre = 28 jours glissants (exactement 4 semaines).** Au-delà, **l'API refuse elle-même**
+  la requête (422). **Impossible de rattraper un trou de plus de 4 semaines.**
+
+### 7.5 Conséquence architecturale — **validée** ✅
+
+L'hypothèse de `04-architecture.md` est **confirmée en dur** : comme la fenêtre est bornée à 28 j
+**côté serveur** (pas juste une convention), le job changelog **doit démarrer dès J1**, en parallèle
+du backfill. Le mécanisme est **viable** :
+
+1. **J1** : on lance le backfill (long, reprenable) **et** on consomme immédiatement le changelog de
+   chaque ressource (curseur mémorisé) → aucun event ne peut « tomber » de la fenêtre pendant que le
+   backfill tourne, même s'il dure plusieurs nuits.
+2. **Régime permanent** : chaque nuit, on repart du dernier `next_cursor` (ou d'un `start_date` à
+   J−2/J−3 par sécurité, toujours < 28 j) → diff incrémental `insert`/`update`/`delete`.
+3. **Garde-fou** : alerte si le worker n'a pas tourné depuis > ~3 semaines (marge avant le mur des 28 j),
+   pour éviter le trou irrécupérable. Au pire, un trou se **répare par re-backfill** de la ressource
+   (le FEC + `ledger_entries` restent la source complète), le changelog n'étant qu'un **accélérateur**.
+
+Scripts : `poc/pl_changelog.py` (localisation endpoint + lettrage), `poc/pl_changelog_probe2.py`
+(V2 + X-Company-Id, scopes par ressource), `poc/pl_changelog_v2.py` (pagination/ordre/rétention),
+`poc/pl_changelog_startdate.py` (format `start_date` + borne 28 j).
+
+---
+
+## 8. Lettrage ✅ (chaînage facture ↔ règlement)
+
+Vérifié sur le **FEC** (colonnes `EcritureLet` / `DateLet`), dossier `100195`, **exercice 2022** :
+
+- 835 lignes → **92 codes de lettrage**, dont **92 chaînages** reliant ≥ 2 écritures distinctes.
+- Exemple : `EcritureLet = "A"`, `DateLet = 20220102` relie
+  **écriture 2 (journal HA — achat) ↔ écriture 14 (journal BQ1 — banque)** — soit
+  **une dette fournisseur et son règlement**.
+
+→ **Un même code `EcritureLet` chaîne de façon déterministe la facture et son règlement**
+(journaux différents). Combiné à `piece_number == PieceRef` (§3), on peut reconstituer le cycle
+complet **pièce → écriture → lettrage → règlement**. (Note : l'exercice 2021 du même dossier n'avait
+aucun lettrage — normal, dossier de démo peu mouvementé ; c'est 2022+ qui porte les cas.)
+
+Script : `poc/pl_changelog.py` (fonction `analyse_lettrage`).
+
+---
+
 ## Synthèse : le périmètre AVEIA vs ce qui est prouvé
 
 | Élément demandé | Faisable via API REST | Prouvé |
@@ -163,6 +272,13 @@ Script : `poc/pl_settings.py`.
 | FEC | ✅ export natif | ✅ |
 | Justificatifs (factures) | ✅ via `ledger_entries.attachment` | ✅ (13/13) |
 | Lien pièce ↔ écriture ↔ FEC | ✅ `piece_number` = `PieceRef` | ✅ |
+| **Lettrage facture ↔ règlement** | ✅ `EcritureLet` du FEC | ✅ |
+| **Synchro incrémentale (changelog)** | ✅ **Company API v2** `/changelogs/{res}` + `X-Company-Id` | ✅ |
 | Paramétrage comptable | ✅ journals/comptes/banques/exercices | ✅ |
 | Métadonnées fiscales (régime, TVA, forme jur.) | ❌ (Data Sharing seulement) | — |
 | GED pure (docs hors écritures) | ❓ endpoint à identifier | — |
+
+> **Toute la chaîne technique est désormais prouvée** (FEC, justificatifs, jointure, lettrage,
+> diff incrémental). Il ne reste **aucune brique technique bloquante** : le POC couvre l'intégralité
+> du besoin AVEIA réalisable via l'API. Restent des points **non techniques** (scopes du token de
+> prod, S3, contractuel) et un **bonus** (GED pure, métadonnées fiscales).
