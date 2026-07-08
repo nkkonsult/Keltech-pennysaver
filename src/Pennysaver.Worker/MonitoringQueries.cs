@@ -6,34 +6,64 @@ using Pennysaver.Data;
 namespace Pennysaver.Worker;
 
 /// <summary>Requêtes de monitoring (EF) : un état par dossier (dernier run, volumétrie, fraîcheur
-/// changelog, échecs consécutifs, alerte), et journal des erreurs récentes. Volumétrie V1 :
-/// petites tables → agrégats assemblés en mémoire (compatible SQLite ET PostgreSQL).</summary>
-public sealed class MonitoringQueries(PennysaverDbContext db, TimeProvider timeProvider) : IMonitoringQueries
+/// changelog, échecs consécutifs, alerte), et journal des erreurs récentes. Un contexte est créé
+/// et disposé PAR MÉTHODE (IDbContextFactory) : le rafraîchissement périodique du dashboard Blazor
+/// ne partage jamais un DbContext scoped avec le chargement initial. Les RunReports sont bornés
+/// côté SQL (fenêtre 90 jours pour les états, Take(max) pour les erreurs) — jamais chargés en
+/// intégralité. NB : DateTimeOffset toujours UTC ici → l'ordre SQL (SQLite TEXT, Npgsql) est correct.</summary>
+public sealed class MonitoringQueries(
+    IDbContextFactory<PennysaverDbContext> dbFactory,
+    TimeProvider timeProvider) : IMonitoringQueries
 {
     private const string PrefixeChangelog = "changelog:";
+    /// <summary>Fenêtre glissante des RunReports considérés pour l'état d'un dossier
+    /// (dernier run, échecs consécutifs, volume).</summary>
+    private static readonly TimeSpan FenetreRuns = TimeSpan.FromDays(90);
 
     public async Task<IReadOnlyList<DossierEtat>> GetEtatsAsync(CancellationToken ct = default)
     {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
         var maintenant = timeProvider.GetUtcNow();
+        var seuilRuns = maintenant - FenetreRuns;
 
         var dossiers = await db.Dossiers.AsNoTracking()
             .Include(d => d.Cabinet).ThenInclude(c => c!.Client)
             .ToListAsync(ct);
 
-        var rapportsParDossier = (await db.RunReports.AsNoTracking().ToListAsync(ct))
+        // Fenêtre 90 jours FILTRÉE EN SQL : jamais de chargement intégral de la table.
+        // FromSql (paramétré) car le provider SQLite refuse la traduction LINQ des comparaisons
+        // DateTimeOffset ; les valeurs sont TOUJOURS UTC (+00:00) → le filtre SQL (TEXT ISO 8601
+        // sous SQLite, timestamptz sous Npgsql) est correct dans les deux cas.
+        var rapportsParDossier = (await db.RunReports
+            .FromSql($"""SELECT * FROM "RunReports" WHERE "DebutUtc" >= {seuilRuns}""")
+            .AsNoTracking()
+            .ToListAsync(ct))
             .GroupBy(r => r.DossierId)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(r => r.DebutUtc).ToList());
+
+        // « Backfill jamais lancé » se juge sur TOUT l'historique (agrégat SQL léger),
+        // pas sur la fenêtre : un backfill d'il y a 100 jours compte toujours.
+        var dossiersAvecBackfill = (await db.RunReports.AsNoTracking()
+            .Where(r => r.Type == RunType.Backfill)
+            .Select(r => r.DossierId)
+            .Distinct()
+            .ToListAsync(ct))
+            .ToHashSet();
 
         var nbPiecesParDossier = await db.PiecesIndex.AsNoTracking()
             .GroupBy(p => p.DossierId)
             .Select(g => new { DossierId = g.Key, Nb = g.Count() })
             .ToDictionaryAsync(x => x.DossierId, x => x.Nb, ct);
 
+        // Fraîcheur changelog = MIN sur les 6 ressources : le dossier est aussi frais que sa
+        // ressource LA PLUS en retard. Une ressource sans event (DernierProcessedAtUtc null)
+        // contribue ≈ maintenant via UpdatedAtUtc (bumpé à chaque passe) et ne masque donc
+        // jamais un curseur périmé sur une autre ressource.
         var dernierChangelogParDossier = (await db.Checkpoints.AsNoTracking()
             .Where(c => c.Ressource.StartsWith(PrefixeChangelog))
             .ToListAsync(ct))
             .GroupBy(c => c.DossierId)
-            .ToDictionary(g => g.Key, g => g.Max(c => c.DernierProcessedAtUtc ?? c.UpdatedAtUtc));
+            .ToDictionary(g => g.Key, g => g.Min(c => c.DernierProcessedAtUtc ?? c.UpdatedAtUtc));
 
         var etats = new List<DossierEtat>(dossiers.Count);
         foreach (var dossier in dossiers
@@ -53,8 +83,8 @@ public sealed class MonitoringQueries(PennysaverDbContext db, TimeProvider timeP
             }
 
             var volumeOctets = rapports.Where(r => r.Statut == RunStatut.Ok).Sum(r => r.VolumeOctets);
-            DateTimeOffset? dernierChangelog = dernierChangelogParDossier.TryGetValue(dossier.Id, out var max) ? max : null;
-            var backfillJamaisLance = dossier.Actif && !rapports.Any(r => r.Type == RunType.Backfill);
+            DateTimeOffset? dernierChangelog = dernierChangelogParDossier.TryGetValue(dossier.Id, out var min) ? min : null;
+            var backfillJamaisLance = dossier.Actif && !dossiersAvecBackfill.Contains(dossier.Id);
 
             var (alerte, message) = CalculerAlerte(maintenant, dernierChangelog, echecsConsecutifs, backfillJamaisLance);
 
@@ -115,14 +145,25 @@ public sealed class MonitoringQueries(PennysaverDbContext db, TimeProvider timeP
 
     public async Task<IReadOnlyList<ErreurRecente>> GetErreursRecentesAsync(int max = 50, CancellationToken ct = default)
     {
-        var rapports = await db.RunReports.AsNoTracking()
-            .Where(r => r.Erreurs != null || r.Statut == RunStatut.Ko)
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+
+        // Tri + LIMIT EXÉCUTÉS EN SQL avant matérialisation : seuls « max » rapports sont chargés,
+        // quel que soit l'historique. FromSql (paramétré) car le provider SQLite refuse la
+        // traduction LINQ de l'ORDER BY DateTimeOffset ; valeurs toujours UTC → ordre SQL correct
+        // (TEXT ISO 8601 sous SQLite, timestamptz sous Npgsql). LIMIT existe dans les deux dialectes.
+        var rapports = await db.RunReports
+            .FromSql($"""
+                SELECT * FROM "RunReports"
+                WHERE "Erreurs" IS NOT NULL OR "Statut" = 'Ko'
+                ORDER BY "DebutUtc" DESC
+                LIMIT {max}
+                """)
+            .AsNoTracking()
             .Include(r => r.Dossier).ThenInclude(d => d!.Cabinet).ThenInclude(c => c!.Client)
             .ToListAsync(ct);
 
         return rapports
-            .OrderByDescending(r => r.DebutUtc)
-            .Take(max)
+            .OrderByDescending(r => r.DebutUtc) // l'ordre du sous-select n'est pas garanti après composition
             .Select(r => new ErreurRecente(
                 r.FinUtc ?? r.DebutUtc,
                 r.DossierId,

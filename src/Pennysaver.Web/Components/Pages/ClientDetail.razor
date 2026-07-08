@@ -266,6 +266,11 @@ else
             <div class="col">
                 <label class="form-label mb-0 small">Rétention Object Lock (jours, optionnel)</label>
                 <input class="form-control" placeholder="ex. 365 — vide = pas de rétention par défaut" @bind="_s3RetentionJours" />
+                <div class="form-text">
+                    ⚠ Champ vide = versioning seul : les objets restent supprimables (pas de protection Object Lock).
+                    Recommandé : définir une rétention en jours pour verrouiller les sauvegardes en mode COMPLIANCE
+                    (aucune suppression possible avant l'échéance).
+                </div>
             </div>
         </div>
         <div class="mt-3">
@@ -344,9 +349,48 @@ else
         return ui;
     }
 
+    /// <summary>Id du client actuellement affiché. Blazor RÉUTILISE la même instance de composant
+    /// quand la route passe de /config/client/A à /config/client/B : on doit détecter le changement
+    /// et purger tout l'état transient pour ne jamais afficher (ni enregistrer) les données du client précédent.</summary>
+    private Guid? _idAffiche;
+
     protected override async Task OnParametersSetAsync()
     {
+        if (_idAffiche != Id)
+        {
+            ReinitialiserEtatTransient();
+            _idAffiche = Id;
+        }
         await ChargerAsync();
+    }
+
+    /// <summary>Purge TOUT l'état transient du composant (anti-fuite inter-clients) :
+    /// champs S3 (y compris credentials en cours de saisie), formulaire cabinet, messages, état UI par cabinet.</summary>
+    private void ReinitialiserEtatTransient()
+    {
+        _charge = false;
+        _erreur = null;
+        _client = null;
+        _cabinets = [];
+        _s3 = null;
+
+        _nouveauCabinetNom = "";
+        _nouveauCabinetToken = "";
+        _messageCabinet = null;
+
+        _s3Endpoint = "";
+        _s3Region = "";
+        _s3Bucket = "";
+        _s3AccessKey = "";
+        _s3Secret = "";
+        _s3PathStyle = true;
+        _s3RetentionJours = "";
+        _s3Message = null;
+        _s3MessageOk = false;
+        _s3TestEnCours = false;
+
+        _jobMessage = null;
+        _ui.Clear();
     }
 
     /// <summary>Recharge toutes les données du client de la route. CLOISONNEMENT : chaque requête
@@ -371,17 +415,16 @@ else
                     .OrderBy(k => k.Nom)
                     .ToListAsync();
                 _s3 = await db.S3Configs.AsNoTracking().FirstOrDefaultAsync(s => s.ClientId == Id);
-
-                // Champs non secrets du formulaire S3 (les credentials ne sont JAMAIS re-remplis).
-                if (_s3 is not null)
-                {
-                    _s3Endpoint = _s3.Endpoint;
-                    _s3Region = _s3.Region;
-                    _s3Bucket = _s3.Bucket;
-                    _s3PathStyle = _s3.PathStyle;
-                    _s3RetentionJours = _s3.RetentionJours?.ToString() ?? "";
-                }
             }
+
+            // Champs non secrets du formulaire S3 : TOUJOURS réaffectés (config du client courant,
+            // ou valeurs par défaut si aucune) pour ne jamais garder les valeurs d'un client précédent.
+            // Les credentials ne sont JAMAIS re-remplis depuis la base.
+            _s3Endpoint = _s3?.Endpoint ?? "";
+            _s3Region = _s3?.Region ?? "";
+            _s3Bucket = _s3?.Bucket ?? "";
+            _s3PathStyle = _s3?.PathStyle ?? true;
+            _s3RetentionJours = _s3?.RetentionJours?.ToString() ?? "";
             _erreur = null;
         }
         catch (Exception ex)

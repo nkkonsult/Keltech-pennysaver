@@ -8,7 +8,13 @@ public sealed record S3ConnectionSettings(
     string AccessKey,
     string Secret,
     bool PathStyle = true,
-    int? RetentionJours = null);
+    int? RetentionJours = null)
+{
+    // Le ToString généré d'un record positionnel sérialiserait AccessKey/Secret en clair
+    // (fuite dès qu'un appelant logge l'objet) : on les omet volontairement.
+    public override string ToString()
+        => $"S3ConnectionSettings {{ Endpoint = {Endpoint}, Region = {Region}, Bucket = {Bucket}, PathStyle = {PathStyle}, RetentionJours = {RetentionJours} }}";
+}
 
 public sealed record StoragePutResult(string Key, long Octets, string? VersionId);
 
@@ -44,11 +50,29 @@ public static class StorageKeys
         => $"{Slug.Make(cabinetNom)}/{Slug.Make(dossierNom)}_{plCompanyId}";
 
     public static string Fec(string dossierPrefix, DateOnly start, DateOnly end)
-        => $"{dossierPrefix}/{start.Year}/fec_{start:yyyy-MM-dd}_{end:yyyy-MM-dd}.txt";
+        => string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{dossierPrefix}/{start.Year}/fec_{start:yyyy-MM-dd}_{end:yyyy-MM-dd}.txt");
 
-    /// <summary>Convention docs/03 §3 : {PieceRef}__{invoice}__{tiers}.pdf ("na" si inconnu).</summary>
-    public static string Justificatif(string dossierPrefix, string pieceRef, string? invoiceNumber, string? tiers)
-        => $"{dossierPrefix}/justificatifs/{Slug.FileName(pieceRef)}__{Slug.FileName(invoiceNumber ?? "na")}__{Slug.FileName(tiers ?? "na")}.pdf";
+    /// <summary>Convention dérivée de docs/03 §3 : {PieceRef}__{invoice}__{plLedgerEntryId}{ext}.
+    /// L'id d'écriture (unique par construction) remplace le tiers (indisponible en V1) : deux pièces
+    /// distinctes ne peuvent plus entrer en collision de clé. L'extension suit le fichier d'origine
+    /// (les justificatifs ne sont pas tous des PDF : scans jpg/png), fallback .pdf.</summary>
+    public static string Justificatif(string dossierPrefix, string pieceRef, string? invoiceNumber, long plLedgerEntryId, string? filename)
+    {
+        var ext = Path.GetExtension(filename ?? "");
+        if (string.IsNullOrEmpty(ext) || ext.Length > 10) ext = ".pdf";
+        return $"{dossierPrefix}/justificatifs/{Slug.FileName(pieceRef)}__{Slug.FileName(invoiceNumber ?? "na")}__{plLedgerEntryId}{ext.ToLowerInvariant()}";
+    }
+
+    /// <summary>Content-Type d'un justificatif selon son extension d'origine.</summary>
+    public static string JustificatifContentType(string? filename) =>
+        Path.GetExtension(filename ?? "").ToLowerInvariant() switch
+        {
+            ".pdf" or "" => "application/pdf",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".png" => "image/png",
+            _ => "application/octet-stream",
+        };
 
     public static string Parametrage(string dossierPrefix, string resource)
         => $"{dossierPrefix}/parametrage/{resource}.json";

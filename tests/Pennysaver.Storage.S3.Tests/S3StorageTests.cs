@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Amazon.S3;
@@ -33,6 +34,12 @@ public class S3StorageTests
         ErrorCode = "NotFound",
     };
 
+    private static AmazonS3Exception AccesRefuseS3() => new("accès refusé")
+    {
+        StatusCode = HttpStatusCode.Forbidden,
+        ErrorCode = "AccessDenied",
+    };
+
     /// <summary>Configure le mock PutObject et capture la requête + le contenu du flux (lu avant fermeture).</summary>
     private (Func<PutObjectRequest> Requete, Func<byte[]> Corps) CapturePutObject(string? versionId = "v42")
     {
@@ -51,32 +58,52 @@ public class S3StorageTests
                 () => corps ?? throw new InvalidOperationException("PutObjectAsync n'a pas été appelé."));
     }
 
-    // ---------- PutAsync : Object Lock / rétention ----------
+    /// <summary>Bucket présent, Object Lock activé — le cas nominal d'un bucket créé par PennySaver.</summary>
+    private void BucketPresentAvecObjectLock()
+    {
+        _s3.HeadBucketAsync(Arg.Any<HeadBucketRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new HeadBucketResponse());
+        _s3.GetObjectLockConfigurationAsync(Arg.Any<GetObjectLockConfigurationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new GetObjectLockConfigurationResponse
+            {
+                ObjectLockConfiguration = new ObjectLockConfiguration { ObjectLockEnabled = ObjectLockEnabled.Enabled },
+            });
+    }
+
+    // ---------- PutAsync : Object Lock / rétention / checksum ----------
 
     [Fact]
-    public async Task PutAsync_avec_retention_pose_ObjectLockMode_et_RetainUntilDate()
+    public async Task PutAsync_avec_retention_pose_ObjectLockMode_RetainUntilDate_et_ChecksumSHA256()
     {
         var (requete, _) = CapturePutObject();
+        var contenu = new byte[] { 1, 2, 3 };
 
-        await Stockage(retentionJours: 30).PutAsync("dossier/fec.txt", new byte[] { 1, 2, 3 }, "text/plain");
+        await Stockage(retentionJours: 30).PutAsync("dossier/fec.txt", contenu, "text/plain");
 
         var r = requete();
         Assert.Equal(ObjectLockMode.Compliance, r.ObjectLockMode);
         Assert.Equal(Maintenant.UtcDateTime.AddDays(30), r.ObjectLockRetainUntilDate);
-        // Les headers Object Lock exigent un digest : l'algorithme de checksum doit être positionné.
-        Assert.Equal(ChecksumAlgorithm.SHA256, r.ChecksumAlgorithm);
+        // Les headers Object Lock exigent un digest : la VALEUR du checksum doit partir avec la requête.
+        Assert.Equal(Convert.ToBase64String(SHA256.HashData(contenu)), r.ChecksumSHA256);
+        // ChecksumAlgorithm ne doit PAS être posé : avec RequestChecksumCalculation=WHEN_REQUIRED,
+        // le SDK enverrait x-amz-sdk-checksum-algorithm SANS checksum → 400 sur AWS S3 réel.
+        Assert.Null(r.ChecksumAlgorithm);
     }
 
     [Fact]
-    public async Task PutAsync_sans_retention_ne_pose_pas_ObjectLock()
+    public async Task PutAsync_sans_retention_ne_pose_pas_ObjectLock_mais_pose_toujours_le_checksum()
     {
         var (requete, _) = CapturePutObject();
+        var contenu = new byte[] { 1, 2, 3 };
 
-        await Stockage(retentionJours: null).PutAsync("dossier/fec.txt", new byte[] { 1, 2, 3 }, "text/plain");
+        await Stockage(retentionJours: null).PutAsync("dossier/fec.txt", contenu, "text/plain");
 
         var r = requete();
         Assert.Null(r.ObjectLockMode);
         Assert.Null(r.ObjectLockRetainUntilDate);
+        // Intégrité de bout en bout : le checksum SHA-256 est posé rétention ou pas.
+        Assert.Equal(Convert.ToBase64String(SHA256.HashData(contenu)), r.ChecksumSHA256);
+        Assert.Null(r.ChecksumAlgorithm);
     }
 
     // ---------- PutAsync : taille + VersionId ----------
@@ -98,7 +125,22 @@ public class S3StorageTests
         Assert.Equal("pennysaver-test", requete().BucketName);
     }
 
-    // ---------- EnsureBucketAsync ----------
+    [Fact]
+    public async Task PutAsync_slice_de_buffer_envoie_exactement_la_fenetre_du_slice()
+    {
+        // Le tableau sous-jacent est réutilisé sans copie (MemoryMarshal.TryGetArray) :
+        // seule la fenêtre [offset, offset+count) du slice doit partir, pas le buffer entier.
+        var (_, corps) = CapturePutObject();
+        var buffer = Encoding.UTF8.GetBytes("###contenu-utile###");
+        var slice = buffer.AsMemory(3, buffer.Length - 6);
+
+        var resultat = await Stockage().PutAsync("dossier/x.bin", slice, "application/octet-stream");
+
+        Assert.Equal(Encoding.UTF8.GetBytes("contenu-utile"), corps());
+        Assert.Equal(slice.Length, resultat.Octets);
+    }
+
+    // ---------- EnsureBucketAsync : création ----------
 
     [Fact]
     public async Task EnsureBucketAsync_bucket_absent_cree_avec_ObjectLock_active()
@@ -116,14 +158,40 @@ public class S3StorageTests
     }
 
     [Fact]
-    public async Task EnsureBucketAsync_bucket_present_ne_cree_rien()
+    public async Task EnsureBucketAsync_creation_avec_retention_pose_la_retention_par_defaut_du_bucket()
     {
         _s3.HeadBucketAsync(Arg.Any<HeadBucketRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new HeadBucketResponse());
+            .ThrowsAsync(IntrouvableS3());
+        _s3.PutBucketAsync(Arg.Any<PutBucketRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new PutBucketResponse());
+        _s3.PutObjectLockConfigurationAsync(Arg.Any<PutObjectLockConfigurationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new PutObjectLockConfigurationResponse());
 
-        await Stockage().EnsureBucketAsync();
+        await Stockage(retentionJours: 30).EnsureBucketAsync();
 
-        await _s3.DidNotReceive().PutBucketAsync(Arg.Any<PutBucketRequest>(), Arg.Any<CancellationToken>());
+        // Défense en profondeur : rétention COMPLIANCE par défaut au niveau du bucket,
+        // pour tout put futur qui omettrait les en-têtes Object Lock.
+        await _s3.Received(1).PutObjectLockConfigurationAsync(
+            Arg.Is<PutObjectLockConfigurationRequest>(r =>
+                r.BucketName == "pennysaver-test"
+                && r.ObjectLockConfiguration.ObjectLockEnabled == ObjectLockEnabled.Enabled
+                && r.ObjectLockConfiguration.Rule.DefaultRetention.Mode == ObjectLockRetentionMode.Compliance
+                && r.ObjectLockConfiguration.Rule.DefaultRetention.Days == 30),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task EnsureBucketAsync_creation_sans_retention_ne_pose_pas_de_retention_par_defaut()
+    {
+        _s3.HeadBucketAsync(Arg.Any<HeadBucketRequest>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(IntrouvableS3());
+        _s3.PutBucketAsync(Arg.Any<PutBucketRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new PutBucketResponse());
+
+        await Stockage(retentionJours: null).EnsureBucketAsync();
+
+        await _s3.DidNotReceiveWithAnyArgs()
+            .PutObjectLockConfigurationAsync(default(PutObjectLockConfigurationRequest)!, default);
     }
 
     [Fact]
@@ -136,6 +204,84 @@ public class S3StorageTests
 
         // Ne doit pas lever : la course « déjà créé » est un succès.
         await Stockage().EnsureBucketAsync();
+    }
+
+    // ---------- EnsureBucketAsync : bucket pré-existant (vérification Object Lock) ----------
+
+    [Fact]
+    public async Task EnsureBucketAsync_bucket_present_avec_ObjectLock_ne_cree_rien()
+    {
+        BucketPresentAvecObjectLock();
+
+        await Stockage().EnsureBucketAsync();
+
+        await _s3.DidNotReceive().PutBucketAsync(Arg.Any<PutBucketRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task EnsureBucketAsync_bucket_present_sans_ObjectLock_leve_une_erreur_actionnable()
+    {
+        _s3.HeadBucketAsync(Arg.Any<HeadBucketRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new HeadBucketResponse());
+        // Réponse sans configuration Object Lock : le bucket a été créé hors PennySaver, sans WORM.
+        _s3.GetObjectLockConfigurationAsync(Arg.Any<GetObjectLockConfigurationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new GetObjectLockConfigurationResponse());
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Stockage().EnsureBucketAsync());
+
+        // Message français actionnable : nommer le bucket et dire quoi faire.
+        Assert.Contains("Object Lock", ex.Message);
+        Assert.Contains("pennysaver-test", ex.Message);
+        Assert.Contains("Supprimez-le", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("ObjectLockConfigurationNotFoundError", HttpStatusCode.NotFound)] // AWS S3
+    [InlineData("InvalidRequest", HttpStatusCode.BadRequest)] // certaines implémentations compatibles
+    public async Task EnsureBucketAsync_erreur_pas_de_configuration_ObjectLock_leve_une_erreur_actionnable(
+        string errorCode, HttpStatusCode statusCode)
+    {
+        _s3.HeadBucketAsync(Arg.Any<HeadBucketRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new HeadBucketResponse());
+        _s3.GetObjectLockConfigurationAsync(Arg.Any<GetObjectLockConfigurationRequest>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new AmazonS3Exception("pas de configuration Object Lock")
+            {
+                ErrorCode = errorCode,
+                StatusCode = statusCode,
+            });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Stockage().EnsureBucketAsync());
+
+        Assert.Contains("Object Lock", ex.Message);
+    }
+
+    [Fact]
+    public async Task EnsureBucketAsync_verification_ObjectLock_indeterminee_403_est_toleree()
+    {
+        _s3.HeadBucketAsync(Arg.Any<HeadBucketRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new HeadBucketResponse());
+        // 403 (credentials scopés sans s3:GetBucketObjectLockConfiguration) : indéterminé → on ne bloque pas.
+        _s3.GetObjectLockConfigurationAsync(Arg.Any<GetObjectLockConfigurationRequest>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(AccesRefuseS3());
+
+        await Stockage().EnsureBucketAsync(); // ne doit pas lever
+
+        await _s3.DidNotReceive().PutBucketAsync(Arg.Any<PutBucketRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task EnsureBucketAsync_HeadBucket_403_considere_le_bucket_existant_sans_PutBucket()
+    {
+        // Policy sans s3:ListBucket : HeadBucket répond 403 alors que le bucket existe (sémantique S3).
+        _s3.HeadBucketAsync(Arg.Any<HeadBucketRequest>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(AccesRefuseS3());
+        // La vérification Object Lock répondra 403 aussi → chemin « indéterminé → tolérer ».
+        _s3.GetObjectLockConfigurationAsync(Arg.Any<GetObjectLockConfigurationRequest>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(AccesRefuseS3());
+
+        await Stockage().EnsureBucketAsync(); // ne doit pas lever : les puts, eux, peuvent marcher
+
+        await _s3.DidNotReceive().PutBucketAsync(Arg.Any<PutBucketRequest>(), Arg.Any<CancellationToken>());
     }
 
     // ---------- ExistsAsync ----------
@@ -210,22 +356,38 @@ public class S3StorageTests
     // ---------- CanConnectAsync ----------
 
     [Fact]
-    public async Task CanConnectAsync_ok_renvoie_true_et_n_ecrit_rien()
+    public async Task CanConnectAsync_HeadBucket_ok_renvoie_true_et_n_ecrit_rien()
     {
-        _s3.ListBucketsAsync(Arg.Any<ListBucketsRequest>(), Arg.Any<CancellationToken>())
-            .Returns(new ListBucketsResponse());
+        _s3.HeadBucketAsync(Arg.Any<HeadBucketRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new HeadBucketResponse());
 
         Assert.True(await Stockage().CanConnectAsync());
 
         await _s3.DidNotReceiveWithAnyArgs().PutObjectAsync(default(PutObjectRequest)!, default);
         await _s3.DidNotReceiveWithAnyArgs().PutBucketAsync(default(PutBucketRequest)!, default);
+        // Pas de ListBuckets : faux négatif garanti avec des credentials scopés au bucket.
+        await _s3.DidNotReceiveWithAnyArgs().ListBucketsAsync(default(ListBucketsRequest)!, default);
+    }
+
+    [Fact]
+    public async Task CanConnectAsync_bucket_absent_renvoie_true_car_la_connectivite_est_prouvee()
+    {
+        // NotFound = le service a répondu : credentials + endpoint OK, le bucket sera créé par EnsureBucket.
+        _s3.HeadBucketAsync(Arg.Any<HeadBucketRequest>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(IntrouvableS3());
+
+        Assert.True(await Stockage().CanConnectAsync());
     }
 
     [Fact]
     public async Task CanConnectAsync_credentials_invalides_renvoie_false()
     {
-        _s3.ListBucketsAsync(Arg.Any<ListBucketsRequest>(), Arg.Any<CancellationToken>())
-            .ThrowsAsync(new AmazonS3Exception("accès refusé") { StatusCode = HttpStatusCode.Forbidden, ErrorCode = "InvalidAccessKeyId" });
+        _s3.HeadBucketAsync(Arg.Any<HeadBucketRequest>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new AmazonS3Exception("accès refusé")
+            {
+                StatusCode = HttpStatusCode.Forbidden,
+                ErrorCode = "InvalidAccessKeyId",
+            });
 
         Assert.False(await Stockage().CanConnectAsync());
     }

@@ -53,7 +53,7 @@ else
                             <th>Backfill</th>
                             <th>Dernier run</th>
                             <th class="text-end">Pièces</th>
-                            <th class="text-end">Volume</th>
+                            <th class="text-end" title="Somme des volumes de tous les runs : un ré-export FEC complet s'ajoute au cumul (ce n'est pas la taille du stockage S3).">Volume transféré (cumul)</th>
                             <th>Dernier changelog</th>
                             <th>Alerte</th>
                         </tr>
@@ -142,12 +142,13 @@ else
                 </tr>
             </thead>
             <tbody>
-                @for (var i = 0; i < _erreurs.Count; i++)
+                @foreach (var err in _erreurs)
                 {
-                    var idx = i;
-                    var err = _erreurs[idx];
+                    // Clé STABLE (dossier + horodatage) : la liste est rechargée toutes les 5 s,
+                    // un indice de position basculerait le détail vers une autre erreur.
+                    var cle = (err.DossierId, err.QuandUtc);
                     var longMessage = err.Message.Length > LongueurTroncature;
-                    var deplie = _erreursDepliees.Contains(idx);
+                    var deplie = _erreursDepliees.Contains(cle);
                     <tr>
                         <td class="text-nowrap">@err.QuandUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</td>
                         <td>@err.ClientNom</td>
@@ -160,12 +161,12 @@ else
                             else if (deplie)
                             {
                                 <span class="text-danger" style="white-space: pre-wrap;">@err.Message</span>
-                                <button class="btn btn-link btn-sm p-0 ms-1 align-baseline" @onclick="() => BasculerDetail(idx)">replier</button>
+                                <button class="btn btn-link btn-sm p-0 ms-1 align-baseline" @onclick="() => BasculerDetail(cle)">replier</button>
                             }
                             else
                             {
                                 <span class="text-danger">@(err.Message[..LongueurTroncature])…</span>
-                                <button class="btn btn-link btn-sm p-0 ms-1 align-baseline" @onclick="() => BasculerDetail(idx)">détail</button>
+                                <button class="btn btn-link btn-sm p-0 ms-1 align-baseline" @onclick="() => BasculerDetail(cle)">détail</button>
                             }
                         </td>
                     </tr>
@@ -183,7 +184,9 @@ else
     private int _jobsEnAttente;
     private string? _erreurChargement;
     private DateTimeOffset? _derniereMajUtc;
-    private readonly HashSet<int> _erreursDepliees = [];
+    // Clé stable (dossier + horodatage) et non un indice : la liste des erreurs est rechargée
+    // toutes les 5 s, l'ordre peut changer à chaque rafraîchissement.
+    private readonly HashSet<(Guid DossierId, DateTimeOffset QuandUtc)> _erreursDepliees = [];
 
     private readonly CancellationTokenSource _cts = new();
     private PeriodicTimer? _timer;
@@ -239,11 +242,11 @@ else
         }
     }
 
-    private void BasculerDetail(int index)
+    private void BasculerDetail((Guid DossierId, DateTimeOffset QuandUtc) cle)
     {
-        if (!_erreursDepliees.Remove(index))
+        if (!_erreursDepliees.Remove(cle))
         {
-            _erreursDepliees.Add(index);
+            _erreursDepliees.Add(cle);
         }
     }
 

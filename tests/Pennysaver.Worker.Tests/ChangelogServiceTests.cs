@@ -113,6 +113,83 @@ public class ChangelogServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Has_more_sans_next_cursor_consigne_une_anomalie_et_stoppe()
+    {
+        using var db = _h.Db.CreerContexte();
+        var (_, _, dossier) = _h.Semer(db);
+
+        var t1 = Harnais.Depart - TimeSpan.FromHours(2);
+        // Réponse incohérente (comportement API non prouvé) : has_more=true SANS next_cursor.
+        _h.V2.GetChangelogPageAsync(100195, Lignes, Arg.Any<DateTimeOffset?>(), null, Arg.Any<CancellationToken>())
+            .Returns(new PlChangelogPage([new PlChangelogItem(10, "insert", t1, t1, t1)], true, null));
+
+        var service = _h.CreerChangelog(db);
+        var reportId = await service.RunAsync(dossier.Id);
+
+        // UNE seule requête pour cette ressource : pas de relance sans curseur ni start_date.
+        await _h.V2.Received(1).GetChangelogPageAsync(100195, Lignes,
+            Arg.Any<DateTimeOffset?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
+
+        using var verif = _h.Db.CreerContexte();
+        var report = verif.RunReports.Single(r => r.Id == reportId);
+        Assert.Equal(RunStatut.Ok, report.Statut);
+        Assert.Contains("has_more", report.Erreurs); // anomalie de contrat consignée
+        Assert.Contains("next_cursor", report.Erreurs);
+        // Le checkpoint garde le dernier curseur valide (ici : aucun n'a jamais été reçu).
+        Assert.Null(verif.Checkpoints
+            .Single(c => c.DossierId == dossier.Id && c.Ressource == CleCheckpoint).DernierCursor);
+    }
+
+    [Fact]
+    public async Task Timeout_http_sur_une_ressource_nest_pas_fatal()
+    {
+        using var db = _h.Db.CreerContexte();
+        var (_, _, dossier) = _h.Semer(db);
+
+        // Timeout HttpClient : TaskCanceledException SANS annulation du token → erreur PARTIELLE.
+        _h.V2.GetChangelogPageAsync(100195, Lignes, Arg.Any<DateTimeOffset?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns<Task<PlChangelogPage>>(_ => Task.FromException<PlChangelogPage>(
+                new TaskCanceledException("délai HttpClient dépassé (timeout)")));
+
+        var service = _h.CreerChangelog(db);
+        var reportId = await service.RunAsync(dossier.Id);
+
+        using var verif = _h.Db.CreerContexte();
+        var report = verif.RunReports.Single(r => r.Id == reportId);
+        Assert.Equal(RunStatut.Ok, report.Statut); // les 5 autres ressources ont abouti
+        Assert.Contains(PlChangelogRessources.LedgerEntryLines, report.Erreurs);
+    }
+
+    [Fact]
+    public async Task Rapport_ko_non_persistable_si_client_supprime_pendant_le_run()
+    {
+        using var db = _h.Db.CreerContexte();
+        var (_, _, dossier) = _h.Semer(db);
+
+        // Suppression du client (cascade dossier + RunReports + checkpoints) PENDANT le run.
+        var suppressionFaite = false;
+        _h.V2.GetChangelogPageAsync(100195, Arg.Any<string>(), Arg.Any<DateTimeOffset?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                if (!suppressionFaite)
+                {
+                    suppressionFaite = true;
+                    using var db2 = _h.Db.CreerContexte();
+                    db2.Clients.Remove(db2.Clients.Single());
+                    db2.SaveChanges();
+                }
+                return new PlChangelogPage([], false, null);
+            });
+
+        var service = _h.CreerChangelog(db);
+        var reportId = await service.RunAsync(dossier.Id); // ne doit PAS lever
+
+        Assert.NotEqual(Guid.Empty, reportId);
+        using var verif = _h.Db.CreerContexte();
+        Assert.Empty(verif.RunReports); // rien à persister, sortie propre (l'erreur réelle est loguée)
+    }
+
+    [Fact]
     public async Task Suppression_consignee_dans_le_rapport()
     {
         using var db = _h.Db.CreerContexte();

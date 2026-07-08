@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: pennysaver
       POSTGRES_DB: pennysaver
     ports:
-      - "5433:5432" # 5433 côté hôte pour ne pas heurter un Postgres local
+      - "127.0.0.1:5433:5432" # loopback UNIQUEMENT (adversarial : 0.0.0.0 exposerait la base au réseau)
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -22,8 +22,8 @@ services:
       MINIO_ROOT_USER: minioadmin # credentials FACTICES de test (brief §5) — jamais de prod ici
       MINIO_ROOT_PASSWORD: minioadmin
     ports:
-      - "9010:9000" # 9010/9011 côté hôte : 9000/9001 déjà pris par un autre projet local
-      - "9011:9001"
+      - "127.0.0.1:9010:9000" # loopback ; 9010/9011 : 9000/9001 déjà pris par un autre projet local
+      - "127.0.0.1:9011:9001"
     volumes:
       - miniodata:/data
     healthcheck:
@@ -45,7 +45,7 @@ services:
       # Clé maître AES-256-GCM (base64, 32 octets). À fournir via .env — jamais commitée.
       PENNYSAVER_MASTER_KEY: ${PENNYSAVER_MASTER_KEY:?definir PENNYSAVER_MASTER_KEY dans .env (base64 32 octets)}
     ports:
-      - "8080:8080" # UI Blazor — localhost uniquement, ne pas exposer publiquement
+      - "127.0.0.1:8080:8080" # UI Blazor SANS authentification en V1 : loopback impératif (VPN/tunnel SSH pour l'accès distant)
 
 volumes:
   pgdata:

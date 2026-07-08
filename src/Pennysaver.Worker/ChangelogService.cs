@@ -55,8 +55,10 @@ public sealed class ChangelogService(
                     logger.LogInformation("Changelog « {Ressource} » du dossier « {Dossier} » : {NbEvents} événement(s).",
                         ressource, dossier.Nom, nbEvents);
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
+                    // Seule l'annulation RÉELLEMENT demandée se propage : un timeout HttpClient
+                    // (TaskCanceledException, token non annulé) est une erreur partielle consignée.
                     throw;
                 }
                 catch (Exception ex)
@@ -76,7 +78,15 @@ public sealed class ChangelogService(
         catch (Exception ex)
         {
             db.ChangeTracker.Clear();
-            var rapport = await db.RunReports.FirstAsync(r => r.Id == report.Id, CancellationToken.None);
+            var rapport = await db.RunReports.FirstOrDefaultAsync(r => r.Id == report.Id, CancellationToken.None);
+            if (rapport is null)
+            {
+                // Le client (cascade) a été supprimé pendant le run : rien à persister, on sort proprement.
+                logger.LogError(ex,
+                    "Changelog du dossier {DossierId} : RunReport supprimé pendant le run (dossier/client supprimé), " +
+                    "rapport Ko non persistable. Erreur d'origine : {Message}", dossierId, ex.Message);
+                return report.Id;
+            }
             rapport.Statut = RunStatut.Ko;
             rapport.FinUtc = timeProvider.GetUtcNow();
             notes.Add($"Échec fatal de la passe changelog : {ex.Message}");
@@ -170,6 +180,15 @@ public sealed class ChangelogService(
 
             if (!page.HasMore)
                 break;
+            if (page.NextCursor is null)
+            {
+                // Anomalie de contrat API (comportement non prouvé par le POC) : repartir sans
+                // curseur NI start_date risquerait un reset intempestif ou une boucle. On s'arrête,
+                // le checkpoint garde le dernier curseur valide pour le prochain run.
+                notes.Add($"Changelog « {ressource} » : anomalie de contrat API (has_more=true sans next_cursor) — " +
+                          "arrêt de la ressource, reprise au prochain run depuis le dernier curseur valide.");
+                break;
+            }
             cursor = page.NextCursor;
             startDate = null;
         }

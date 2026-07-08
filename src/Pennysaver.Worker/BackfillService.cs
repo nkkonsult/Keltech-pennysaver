@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Pennysaver.Core.Entities;
 using Pennysaver.Core.PennyLane;
 using Pennysaver.Core.Security;
@@ -24,12 +25,17 @@ public sealed class BackfillService(
     IPennyLaneClientFactory clientFactory,
     IStorageFactory storageFactory,
     TimeProvider timeProvider,
+    IOptions<WorkerOptions> workerOptions,
     ILogger<BackfillService> logger) : IBackfillService
 {
     private static readonly string[] RessourcesParametrage = ["journals", "ledger_accounts", "bank_accounts"];
     private static readonly TimeSpan IntervallePollFec = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan TimeoutPollFec = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan FraicheurFecExerciceOuvert = TimeSpan.FromDays(30);
+    /// <summary>Les URLs présignées d'une page de ledger_entries expirent en 30 min : au-delà de
+    /// 20 min de traitement de la page, on la re-demande pour rafraîchir les URLs avant téléchargement.</summary>
+    private static readonly TimeSpan FraicheurUrlsPage = TimeSpan.FromMinutes(20);
+    private const string StatutExerciceClos = "closed";
 
     public async Task<Guid> RunAsync(Guid dossierId, BackfillOptions options, CancellationToken ct = default)
     {
@@ -90,6 +96,8 @@ public sealed class BackfillService(
             var prefix = StorageKeys.DossierPrefix(cabinet.Nom, dossier.Nom, dossier.PlCompanyId);
 
             // f. Snapshots de paramétrage — un échec (ex. 403 scope) est une erreur PARTIELLE.
+            // Filtre : un TaskCanceledException de timeout HttpClient N'EST PAS une annulation
+            // demandée — seule l'annulation réelle du token se propage.
             foreach (var ressource in RessourcesParametrage)
             {
                 try
@@ -98,7 +106,7 @@ public sealed class BackfillService(
                     var json = JsonSerializer.SerializeToUtf8Bytes(doc.RootElement);
                     await storage.PutAsync(StorageKeys.Parametrage(prefix, ressource), json, "application/json", ct);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     erreurs.Add($"Snapshot paramétrage « {ressource} » en échec : {ex.Message}");
                 }
@@ -113,16 +121,18 @@ public sealed class BackfillService(
                 volumeOctets += await SauvegarderFecAsync(api, storage, dossier, prefix, exercice, erreurs, ct);
 
             // h. Justificatifs via ledger_entries, page à page, checkpoint après chaque page.
-            (nbPieces, var volumePdf) = await SauvegarderJustificatifsAsync(api, storage, dossier, prefix, options, erreurs, ct);
+            (nbPieces, var volumePdf, var nbEchecsPieces) =
+                await SauvegarderJustificatifsAsync(api, storage, dossier, prefix, options, erreurs, ct);
             volumeOctets += volumePdf;
 
             // i. Manifest CSV (miroir du PieceIndex du dossier).
             await EcrireManifestAsync(storage, dossier.Id, prefix, ct);
 
-            // j. Clôture.
+            // j. Clôture. ResyncPiecesRequis ne retombe à false que si ZÉRO pièce en échec :
+            // sinon le scheduler ré-enfilera un backfill (la dédup rend la re-passe bon marché).
             var maintenant = timeProvider.GetUtcNow();
             dossier.DernierBackfillUtc = maintenant;
-            dossier.ResyncPiecesRequis = false;
+            dossier.ResyncPiecesRequis = nbEchecsPieces > 0;
             dossier.BackfillTermine = await TousExercicesCouvertsAsync(dossier.Id, exercices, ct);
             report.NbPieces = nbPieces;
             report.VolumeOctets = volumeOctets;
@@ -138,7 +148,15 @@ public sealed class BackfillService(
         {
             // Échec fatal : RunReport Ko, PAS de propagation (le runner journalise déjà chaque job).
             db.ChangeTracker.Clear(); // abandonne tout état intermédiaire non validé
-            var rapport = await db.RunReports.FirstAsync(r => r.Id == report.Id, CancellationToken.None);
+            var rapport = await db.RunReports.FirstOrDefaultAsync(r => r.Id == report.Id, CancellationToken.None);
+            if (rapport is null)
+            {
+                // Le client (cascade) a été supprimé pendant le run : rien à persister, on sort proprement.
+                logger.LogError(ex,
+                    "Backfill du dossier {DossierId} : RunReport supprimé pendant le run (dossier/client supprimé), " +
+                    "rapport Ko non persistable. Erreur d'origine : {Message}", dossierId, ex.Message);
+                return report.Id;
+            }
             rapport.Statut = RunStatut.Ko;
             rapport.FinUtc = timeProvider.GetUtcNow();
             rapport.NbPieces = nbPieces;
@@ -152,21 +170,34 @@ public sealed class BackfillService(
         return report.Id;
     }
 
-    /// <summary>Export FEC d'un exercice : skip si déjà fait ET (exercice clos OU fait il y a
-    /// moins de 30 jours) ; sinon création + poll toutes les 3 s (timeout 5 min) + téléchargement
-    /// immédiat + upload + checkpoint. Retourne le volume écrit (0 si skip ou erreur consignée).</summary>
+    /// <summary>Export FEC d'un exercice. Le checkpoint fec:{fyId} mémorise dans DernierCursor
+    /// « {statut à l'export}|{sha256} ». Skip : exercice CLOS déjà exporté clos → définitif ;
+    /// exercice clos exporté quand il était encore ouvert (ou checkpoint legacy sans statut) →
+    /// RÉ-EXPORT une dernière fois (écritures de clôture) ; exercice ouvert → skip si fait il y a
+    /// moins de 30 jours. Retourne le volume écrit (0 si skip ou erreur consignée).</summary>
     private async Task<long> SauvegarderFecAsync(
         IFirmV1Client api, IStorage storage, Dossier dossier, string prefix,
         PlFiscalYear exercice, List<string> erreurs, CancellationToken ct)
     {
         var ressource = CheckpointRessources.Fec(exercice.Id);
         var checkpoint = await db.Checkpoints.FindAsync([dossier.Id, ressource], ct);
+        var estClos = string.Equals(exercice.Status, StatutExerciceClos, StringComparison.OrdinalIgnoreCase);
         if (checkpoint is not null)
         {
-            var faitLe = checkpoint.DernierProcessedAtUtc ?? checkpoint.UpdatedAtUtc;
-            var estClos = string.Equals(exercice.Status, "closed", StringComparison.OrdinalIgnoreCase);
-            if (estClos || timeProvider.GetUtcNow() - faitLe < FraicheurFecExerciceOuvert)
-                return 0; // déjà couvert
+            if (estClos)
+            {
+                // Clos ET déjà exporté clos → figé pour de bon. Sinon (exporté « open » puis
+                // clôturé, ou checkpoint legacy) → ré-export une dernière fois.
+                if (string.Equals(ExtraireStatutMemorise(checkpoint.DernierCursor), StatutExerciceClos,
+                        StringComparison.OrdinalIgnoreCase))
+                    return 0;
+            }
+            else
+            {
+                var faitLe = checkpoint.DernierProcessedAtUtc ?? checkpoint.UpdatedAtUtc;
+                if (timeProvider.GetUtcNow() - faitLe < FraicheurFecExerciceOuvert)
+                    return 0; // exercice ouvert, export assez frais
+            }
         }
 
         var job = await api.CreateFecExportAsync(dossier.PlCompanyId, exercice.Start, exercice.Finish, ct);
@@ -175,29 +206,52 @@ public sealed class BackfillService(
             return 0; // erreur/timeout consigné, exercice suivant
 
         // Téléchargement IMMÉDIAT : l'URL présignée expire en 30 minutes.
-        byte[] contenu;
+        MemoryStream tampon;
         try
         {
             await using var flux = await api.DownloadAsync(fileUrl, ct);
-            contenu = await LireToutAsync(flux, ct);
+            tampon = await LireToutAsync(flux, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             erreurs.Add($"FEC exercice {exercice.Start.Year} : téléchargement en échec : {ex.Message}");
             return 0;
         }
 
-        var sha256 = Convert.ToHexStringLower(SHA256.HashData(contenu));
-        await storage.PutAsync(StorageKeys.Fec(prefix, exercice.Start, exercice.Finish), contenu, "text/plain", ct);
-        logger.LogInformation("FEC exercice {Annee} sauvegardé ({Octets} octet(s), sha256 {Sha256}).",
-            exercice.Start.Year, contenu.Length, sha256);
+        using (tampon)
+        {
+            if (tampon.Length == 0)
+            {
+                // Contenu vide : NE PAS écrire ni poser de checkpoint (sinon l'exercice serait
+                // considéré couvert et le trou deviendrait irréparable).
+                erreurs.Add($"FEC exercice {exercice.Start.Year} : contenu vide (0 octet), fichier non sauvegardé.");
+                return 0;
+            }
 
-        checkpoint ??= AjouterCheckpoint(dossier.Id, ressource);
-        var maintenant = timeProvider.GetUtcNow();
-        checkpoint.DernierProcessedAtUtc = maintenant;
-        checkpoint.UpdatedAtUtc = maintenant;
-        await db.SaveChangesAsync(ct);
-        return contenu.Length;
+            var contenu = tampon.GetBuffer().AsMemory(0, (int)tampon.Length);
+            var sha256 = Convert.ToHexStringLower(SHA256.HashData(contenu.Span));
+            await storage.PutAsync(StorageKeys.Fec(prefix, exercice.Start, exercice.Finish), contenu, "text/plain", ct);
+            logger.LogInformation("FEC exercice {Annee} sauvegardé ({Octets} octet(s), sha256 {Sha256}).",
+                exercice.Start.Year, tampon.Length, sha256);
+
+            checkpoint ??= AjouterCheckpoint(dossier.Id, ressource);
+            var maintenant = timeProvider.GetUtcNow();
+            checkpoint.DernierCursor = $"{(exercice.Status ?? "inconnu").ToLowerInvariant()}|{sha256}";
+            checkpoint.DernierProcessedAtUtc = maintenant;
+            checkpoint.UpdatedAtUtc = maintenant;
+            await db.SaveChangesAsync(ct);
+            return tampon.Length;
+        }
+    }
+
+    /// <summary>Checkpoint FEC : DernierCursor = « {statut à l'export}|{sha256} ». Formats legacy
+    /// (null ou sans « | ») → statut inconnu (null) : un exercice clos sera ré-exporté une dernière fois.</summary>
+    private static string? ExtraireStatutMemorise(string? dernierCursor)
+    {
+        if (dernierCursor is null)
+            return null;
+        var separateur = dernierCursor.IndexOf('|');
+        return separateur < 0 ? null : dernierCursor[..separateur];
     }
 
     /// <summary>Poll du job d'export FEC : toutes les 3 s via TimeProvider, jusqu'à file_url non nul,
@@ -232,15 +286,19 @@ public sealed class BackfillService(
          statut.Contains("fail", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Justificatifs page à page. Le checkpoint « ledger_entries » mémorise la dernière
-    /// page ENTIÈREMENT traitée (reprise mi-parcours garantie). Resync demandé → repart page 1
-    /// (la dédup par PlLedgerEntryId rend la re-passe bon marché). Échec d'UNE pièce → consigné.</summary>
-    private async Task<(int NbPieces, long VolumeOctets)> SauvegarderJustificatifsAsync(
+    /// page ENTIÈREMENT traitée (reprise mi-parcours garantie). Resync demandé → repart page 1 et
+    /// RE-TÉLÉCHARGE les pièces déjà indexées pour détecter les REMPLACEMENTS (sha différent →
+    /// nouvel upload + index mis à jour) ; hors resync, dédup stricte (aucun re-téléchargement).
+    /// Échec d'UNE pièce → consigné ET compté (le run continue).</summary>
+    private async Task<(int NbPieces, long VolumeOctets, int NbEchecs)> SauvegarderJustificatifsAsync(
         IFirmV1Client api, IStorage storage, Dossier dossier, string prefix,
         BackfillOptions options, List<string> erreurs, CancellationToken ct)
     {
+        // L'état à l'ENTRÉE du run décide du mode : la clôture réécrira le flag selon les échecs.
+        var resyncActif = dossier.ResyncPiecesRequis;
         var checkpoint = await db.Checkpoints.FindAsync([dossier.Id, CheckpointRessources.LedgerEntries], ct);
         var page = 1;
-        if (!dossier.ResyncPiecesRequis && checkpoint?.DernierCursor is { } curseur &&
+        if (!resyncActif && checkpoint?.DernierCursor is { } curseur &&
             int.TryParse(curseur, NumberStyles.Integer, CultureInfo.InvariantCulture, out var dernierePageTraitee))
         {
             page = dernierePageTraitee + 1;
@@ -248,52 +306,111 @@ public sealed class BackfillService(
 
         var nbPieces = 0;
         long volume = 0;
+        var nbEchecs = 0;
         while (true)
         {
             var resultat = await api.GetLedgerEntriesPageAsync(dossier.PlCompanyId, page, options.PerPage, ct);
+            var itemsFrais = resultat.Items; // dernière version « fraîche » de la page (URLs valables)
+            var pageFetcheeUtc = timeProvider.GetUtcNow();
+
             foreach (var ecriture in resultat.Items)
             {
                 if (string.IsNullOrEmpty(ecriture.Attachment?.Url))
                     continue;
 
                 // Dédup : (DossierId, PlLedgerEntryId) — déjà en base OU déjà ajoutée dans cette passe.
-                var dejaSauvegardee =
-                    db.PiecesIndex.Local.Any(p => p.DossierId == dossier.Id && p.PlLedgerEntryId == ecriture.Id) ||
-                    await db.PiecesIndex.AnyAsync(p => p.DossierId == dossier.Id && p.PlLedgerEntryId == ecriture.Id, ct);
-                if (dejaSauvegardee)
-                    continue;
+                var existante =
+                    db.PiecesIndex.Local.FirstOrDefault(p => p.DossierId == dossier.Id && p.PlLedgerEntryId == ecriture.Id)
+                    ?? await db.PiecesIndex.FirstOrDefaultAsync(
+                        p => p.DossierId == dossier.Id && p.PlLedgerEntryId == ecriture.Id, ct);
+                if (existante is not null && !resyncActif)
+                    continue; // hors resync : jamais re-téléchargée
+                // En resync, une pièce indexée est RE-téléchargée : un event « update » a pu la remplacer.
 
                 try
                 {
-                    byte[] contenu;
-                    await using (var flux = await api.DownloadAsync(ecriture.Attachment.Url, ct))
-                        contenu = await LireToutAsync(flux, ct);
-
-                    var sha256 = Convert.ToHexStringLower(SHA256.HashData(contenu));
-                    var pieceRef = ecriture.PieceNumber ?? ecriture.Id.ToString(CultureInfo.InvariantCulture);
-                    var cle = StorageKeys.Justificatif(prefix, pieceRef, ecriture.InvoiceNumber, tiers: null); // Tiers inconnu en V1
-                    await storage.PutAsync(cle, contenu, "application/pdf", ct);
-
-                    db.PiecesIndex.Add(new PieceIndex
+                    // URLs présignées périmables (30 min) : page traitée depuis plus de 20 min →
+                    // re-fetch de la MÊME page pour rafraîchir les URLs.
+                    if (timeProvider.GetUtcNow() - pageFetcheeUtc > FraicheurUrlsPage)
                     {
-                        DossierId = dossier.Id,
-                        PlLedgerEntryId = ecriture.Id,
-                        PieceRef = pieceRef,
-                        InvoiceNumber = ecriture.InvoiceNumber,
-                        EcritureNum = ecriture.Id.ToString(CultureInfo.InvariantCulture),
-                        Date = ecriture.Date,
-                        Journal = ecriture.Journal,
-                        Tiers = null, // V1 : non disponible via ledger_entries
-                        Montant = null, // V1 : non disponible via ledger_entries
-                        S3Key = cle,
-                        Sha256 = sha256,
-                        Filename = ecriture.Attachment.Filename ?? "",
-                    });
-                    nbPieces++;
-                    volume += contenu.Length;
+                        itemsFrais = (await api.GetLedgerEntriesPageAsync(dossier.PlCompanyId, page, options.PerPage, ct)).Items;
+                        pageFetcheeUtc = timeProvider.GetUtcNow();
+                    }
+                    var source = ReferenceEquals(itemsFrais, resultat.Items)
+                        ? ecriture
+                        : itemsFrais.FirstOrDefault(e => e.Id == ecriture.Id);
+                    if (string.IsNullOrEmpty(source?.Attachment?.Url))
+                    {
+                        nbEchecs++;
+                        erreurs.Add($"Pièce de l'écriture {ecriture.Id} (réf. {ecriture.PieceNumber ?? "?"}) : " +
+                                    $"introuvable au rafraîchissement de la page {page} (URLs présignées expirées).");
+                        continue;
+                    }
+
+                    MemoryStream tampon;
+                    await using (var flux = await api.DownloadAsync(source.Attachment.Url, ct))
+                        tampon = await LireToutAsync(flux, ct);
+
+                    using (tampon)
+                    {
+                        if (tampon.Length == 0)
+                        {
+                            // Vide : ni S3 ni index (sinon la dédup rendrait la pièce irréparable).
+                            nbEchecs++;
+                            erreurs.Add($"Pièce de l'écriture {ecriture.Id} (réf. {ecriture.PieceNumber ?? "?"}) : " +
+                                        "contenu vide (0 octet), pièce non sauvegardée.");
+                            continue;
+                        }
+
+                        var contenu = tampon.GetBuffer().AsMemory(0, (int)tampon.Length);
+                        var sha256 = Convert.ToHexStringLower(SHA256.HashData(contenu.Span));
+                        if (existante is not null && existante.Sha256 == sha256)
+                            continue; // resync : pièce inchangée, rien à faire
+
+                        var pieceRef = source.PieceNumber ?? source.Id.ToString(CultureInfo.InvariantCulture);
+                        var cle = StorageKeys.Justificatif(prefix, pieceRef, source.InvoiceNumber, source.Id, source.Attachment.Filename);
+                        await storage.PutAsync(cle, contenu, StorageKeys.JustificatifContentType(source.Attachment.Filename), ct);
+
+                        if (existante is null)
+                        {
+                            db.PiecesIndex.Add(new PieceIndex
+                            {
+                                DossierId = dossier.Id,
+                                PlLedgerEntryId = source.Id,
+                                PieceRef = pieceRef,
+                                InvoiceNumber = source.InvoiceNumber,
+                                EcritureNum = source.Id.ToString(CultureInfo.InvariantCulture),
+                                Date = source.Date,
+                                Journal = source.Journal,
+                                Tiers = null, // V1 : non disponible via ledger_entries
+                                Montant = null, // V1 : non disponible via ledger_entries
+                                S3Key = cle,
+                                Sha256 = sha256,
+                                Filename = source.Attachment.Filename ?? "",
+                            });
+                        }
+                        else
+                        {
+                            // Pièce REMPLACÉE côté PennyLane : l'index suit la nouvelle version
+                            // (la clé peut différer de l'ancienne ; l'ancien objet S3 est conservé).
+                            existante.PieceRef = pieceRef;
+                            existante.InvoiceNumber = source.InvoiceNumber;
+                            existante.EcritureNum = source.Id.ToString(CultureInfo.InvariantCulture);
+                            existante.Date = source.Date;
+                            existante.Journal = source.Journal;
+                            existante.S3Key = cle;
+                            existante.Sha256 = sha256;
+                            existante.Filename = source.Attachment.Filename ?? "";
+                        }
+                        nbPieces++;
+                        volume += tampon.Length;
+                    }
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
+                    // Timeout HttpClient inclus (TaskCanceledException sans annulation du token) :
+                    // erreur PARTIELLE, comptée pour maintenir ResyncPiecesRequis (retentative nocturne).
+                    nbEchecs++;
                     erreurs.Add($"Pièce de l'écriture {ecriture.Id} (réf. {ecriture.PieceNumber ?? "?"}) : {ex.Message}");
                 }
             }
@@ -311,7 +428,7 @@ public sealed class BackfillService(
             page++;
         }
 
-        return (nbPieces, volume);
+        return (nbPieces, volume, nbEchecs);
     }
 
     /// <summary>Manifest CSV (réécrit à chaque run) : miroir du PieceIndex du dossier.</summary>
@@ -374,10 +491,35 @@ public sealed class BackfillService(
         return checkpoint;
     }
 
-    private static async Task<byte[]> LireToutAsync(Stream flux, CancellationToken ct)
+    /// <summary>Bufferise un flux en mémoire sous plafond (Worker:MaxTailleFichierOctets, défaut
+    /// 200 Mo) : longueur connue vérifiée AVANT de copier, sinon comptage pendant la copie et
+    /// interruption au-delà (pas d'OOM, pas d'écriture partielle). L'appelant dispose le
+    /// MemoryStream retourné ; le contenu s'obtient sans copie via GetBuffer().AsMemory(...).</summary>
+    private async Task<MemoryStream> LireToutAsync(Stream flux, CancellationToken ct)
     {
-        using var tampon = new MemoryStream();
-        await flux.CopyToAsync(tampon, ct);
-        return tampon.ToArray();
+        var plafond = workerOptions.Value.MaxTailleFichierOctets;
+        if (flux.CanSeek && flux.Length > plafond)
+            throw new InvalidOperationException(
+                $"fichier trop volumineux ({flux.Length} octet(s), plafond {plafond}) : non sauvegardé.");
+
+        var tampon = new MemoryStream();
+        try
+        {
+            var lecture = new byte[81920];
+            int lus;
+            while ((lus = await flux.ReadAsync(lecture, ct)) > 0)
+            {
+                if (tampon.Length + lus > plafond)
+                    throw new InvalidOperationException(
+                        $"fichier trop volumineux (plus de {plafond} octet(s)) : téléchargement interrompu, non sauvegardé.");
+                tampon.Write(lecture, 0, lus);
+            }
+            return tampon;
+        }
+        catch
+        {
+            await tampon.DisposeAsync();
+            throw;
+        }
     }
 }

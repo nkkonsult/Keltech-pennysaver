@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using Pennysaver.Core.Entities;
@@ -54,14 +56,23 @@ public sealed class Harnais : IDisposable
             .Returns(new PlChangelogPage([], false, null));
     }
 
-    public BackfillService CreerBackfill(PennysaverDbContext db) =>
-        new(db, Protecteur, Clients, Storages, Temps, NullLogger<BackfillService>.Instance);
+    public BackfillService CreerBackfill(PennysaverDbContext db, WorkerOptions? options = null) =>
+        new(db, Protecteur, Clients, Storages, Temps,
+            Microsoft.Extensions.Options.Options.Create(options ?? new WorkerOptions()),
+            NullLogger<BackfillService>.Instance);
 
     public ChangelogService CreerChangelog(PennysaverDbContext db) =>
         new(db, Protecteur, Clients, Temps, NullLogger<ChangelogService>.Instance);
 
-    public MonitoringQueries CreerMonitoring(PennysaverDbContext db) =>
-        new(db, Temps);
+    /// <summary>MonitoringQueries crée/dispose son PROPRE contexte par méthode (IDbContextFactory) :
+    /// la fabrique de test ouvre des contextes sur la base SQLite in-memory partagée.</summary>
+    public MonitoringQueries CreerMonitoring() =>
+        new(new FabriqueContexteTest(Db), Temps);
+
+    private sealed class FabriqueContexteTest(TestDb db) : IDbContextFactory<PennysaverDbContext>
+    {
+        public PennysaverDbContext CreateDbContext() => db.CreerContexte();
+    }
 
     /// <summary>Sème client + cabinet + dossier (PlCompanyId 100195) et, en option, la config S3.</summary>
     public (Client Client, Cabinet Cabinet, Dossier Dossier) Semer(PennysaverDbContext db, bool avecS3 = true)
