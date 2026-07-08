@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\Pennysaver.Core\Pennysaver.Core.csproj" />
+    <ProjectReference Include="..\Pennysaver.Data\Pennysaver.Data.csproj" />
+    <ProjectReference Include="..\Pennysaver.Worker\Pennysaver.Worker.csproj" />
+    <ProjectReference Include="..\Pennysaver.PennyLane\Pennysaver.PennyLane.csproj" />
+    <ProjectReference Include="..\Pennysaver.Storage.S3\Pennysaver.Storage.S3.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+  </PropertyGroup>
+
+</Project>

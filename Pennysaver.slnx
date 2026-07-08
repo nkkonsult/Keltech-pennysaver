@@ -1,0 +1,18 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Pennysaver.Core/Pennysaver.Core.csproj" />
+    <Project Path="src/Pennysaver.Data/Pennysaver.Data.csproj" />
+    <Project Path="src/Pennysaver.PennyLane/Pennysaver.PennyLane.csproj" />
+    <Project Path="src/Pennysaver.Storage.S3/Pennysaver.Storage.S3.csproj" />
+    <Project Path="src/Pennysaver.Web/Pennysaver.Web.csproj" />
+    <Project Path="src/Pennysaver.Worker/Pennysaver.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Pennysaver.Core.Tests/Pennysaver.Core.Tests.csproj" />
+    <Project Path="tests/Pennysaver.Data.Tests/Pennysaver.Data.Tests.csproj" />
+    <Project Path="tests/Pennysaver.IntegrationTests/Pennysaver.IntegrationTests.csproj" />
+    <Project Path="tests/Pennysaver.PennyLane.Tests/Pennysaver.PennyLane.Tests.csproj" />
+    <Project Path="tests/Pennysaver.Storage.S3.Tests/Pennysaver.Storage.S3.Tests.csproj" />
+    <Project Path="tests/Pennysaver.Worker.Tests/Pennysaver.Worker.Tests.csproj" />
+  </Folder>
+</Solution>

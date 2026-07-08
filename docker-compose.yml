@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: pennysaver
+      POSTGRES_PASSWORD: pennysaver
+      POSTGRES_DB: pennysaver
+    ports:
+      - "5433:5432" # 5433 côté hôte pour ne pas heurter un Postgres local
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pennysaver"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin # credentials FACTICES de test (brief §5) — jamais de prod ici
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Db: Host=postgres;Port=5432;Database=pennysaver;Username=pennysaver;Password=pennysaver
+      Database__Provider: postgres
+      # Clé maître AES-256-GCM (base64, 32 octets). À fournir via .env — jamais commitée.
+      PENNYSAVER_MASTER_KEY: ${PENNYSAVER_MASTER_KEY:?definir PENNYSAVER_MASTER_KEY dans .env (base64 32 octets)}
+    ports:
+      - "8080:8080" # UI Blazor — localhost uniquement, ne pas exposer publiquement
+
+volumes:
+  pgdata:
+  miniodata:
