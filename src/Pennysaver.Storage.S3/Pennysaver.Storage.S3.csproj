@@ -15,4 +15,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Pennysaver.Storage.S3.Tests" />
+  </ItemGroup>
+
 </Project>
