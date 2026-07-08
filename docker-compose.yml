@@ -22,8 +22,8 @@ services:
       MINIO_ROOT_USER: minioadmin # credentials FACTICES de test (brief §5) — jamais de prod ici
       MINIO_ROOT_PASSWORD: minioadmin
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "9010:9000" # 9010/9011 côté hôte : 9000/9001 déjà pris par un autre projet local
+      - "9011:9001"
     volumes:
       - miniodata:/data
     healthcheck:

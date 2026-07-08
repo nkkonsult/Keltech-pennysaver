@@ -1,8 +1,9 @@
-# Secrets — JAMAIS commiter
+# Secrets — JAMAIS commiter (motifs ancrés à la racine : ne pas exclure du code
+# légitime dont le nom contiendrait « secrets »/« credentials »)
 .env
 *.local
-secrets*
-*credentials*
+/secrets*
+/credentials*
 
 # Sorties du POC (données de test téléchargées)
 poc/nas_poc/
