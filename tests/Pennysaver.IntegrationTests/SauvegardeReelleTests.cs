@@ -31,7 +31,10 @@ public class SauvegardeReelleTests(ITestOutputHelper sortie)
 
     private static (ServiceProvider Services, string Bucket) ConstruireServices(string? bucketExistant = null)
     {
-        var masterKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        // Reprend la clé maître du .env quand elle existe : les entités créées par le test restent
+        // alors déchiffrables par l'app locale (démo/debug). Fallback : clé jetable aléatoire.
+        var masterKey = EnvHelper.LireVariable("PENNYSAVER_MASTER_KEY")
+                        ?? Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         var bucket = bucketExistant ?? $"pennysaver-it-{DateTime.UtcNow:yyyyMMdd-HHmmss}";
 
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

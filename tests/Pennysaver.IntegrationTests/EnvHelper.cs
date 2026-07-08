@@ -38,13 +38,16 @@ internal static class EnvHelper
         return null;
     }
 
-    /// <summary>Sonde TCP rapide (500 ms) pour vérifier qu'un service local écoute.</summary>
+    /// <summary>Sonde TCP rapide pour vérifier qu'un service local écoute.
+    /// « localhost » est sondé en 127.0.0.1 : les services compose sont bindés loopback IPv4
+    /// uniquement, et la résolution ::1 ferait rater la sonde (timeout IPv6 avant repli).</summary>
     public static bool PortOuvert(string host, int port)
     {
+        if (host is "localhost") host = "127.0.0.1";
         try
         {
             using var client = new TcpClient();
-            return client.ConnectAsync(host, port).Wait(500);
+            return client.ConnectAsync(host, port).Wait(1000);
         }
         catch
         {
