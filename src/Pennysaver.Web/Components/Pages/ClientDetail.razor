@@ -1,0 +1,768 @@
+@page "/config/client/{Id:guid}"
+@inject IDbContextFactory<PennysaverDbContext> DbFactory
+@inject ISecretProtector Protecteur
+@inject IPennyLaneClientFactory PennyLaneFactory
+@inject IStorageFactory StorageFactory
+@inject IBackupJobQueue FileJobs
+
+<PageTitle>Client — Keltech PennySaver</PageTitle>
+
+<p><a href="config">← Retour à la configuration</a></p>
+
+@if (_erreur is not null)
+{
+    <div class="alert alert-danger" role="alert">@_erreur</div>
+}
+
+@if (!_charge)
+{
+    <p><em>Chargement…</em></p>
+}
+else if (_client is null)
+{
+    <h1>Client introuvable</h1>
+    <p class="text-muted">Ce client n'existe pas (ou plus). <a href="config">Retour à la liste</a>.</p>
+}
+else
+{
+    <div class="d-flex align-items-center gap-3">
+        <h1 class="mb-0">@_client.Nom</h1>
+        @if (_client.Actif)
+        {
+            <span class="badge bg-success">Actif</span>
+        }
+        else
+        {
+            <span class="badge bg-secondary">Inactif</span>
+        }
+        <button class="btn btn-primary ms-auto" @onclick="ToutSauvegarderAsync"
+                disabled="@(!_cabinets.Any(c => c.Dossiers.Any(d => d.Actif)))">
+            Tout sauvegarder
+        </button>
+    </div>
+
+    @if (_jobMessage is not null)
+    {
+        <div class="alert alert-success py-2 mt-3" role="status">@_jobMessage</div>
+    }
+
+    @* ------------------------------ Cabinets ------------------------------ *@
+    <h2 class="h4 mt-4">Cabinets</h2>
+
+    @if (_cabinets.Count == 0)
+    {
+        <p class="text-muted">Aucun cabinet pour ce client. Ajoutez-en un ci-dessous.</p>
+    }
+
+    @foreach (var cab in _cabinets)
+    {
+        var ui = Ui(cab.Id);
+        <div class="card mt-3">
+            <div class="card-header d-flex align-items-center flex-wrap gap-2">
+                <strong>@cab.Nom</strong>
+                <span class="small @(cab.TokenChiffre.Length > 0 ? "text-success" : "text-danger")">
+                    @(cab.TokenChiffre.Length > 0 ? "token défini ✓" : "token manquant ✗")
+                </span>
+                <span class="ms-auto"></span>
+                <button class="btn btn-outline-primary btn-sm" @onclick="() => TesterTokenAsync(cab)" disabled="@ui.TestEnCours">
+                    @(ui.TestEnCours ? "Test en cours…" : "Tester")
+                </button>
+                @if (!ui.RemplacerToken)
+                {
+                    <button class="btn btn-outline-secondary btn-sm" @onclick="() => { ui.RemplacerToken = true; ui.MessageToken = null; }">
+                        Remplacer le token
+                    </button>
+                }
+            </div>
+            <div class="card-body">
+                @if (ui.TestResultat is not null)
+                {
+                    <p class="small @(ui.TestOk == true ? "text-success" : "text-danger")">@ui.TestResultat</p>
+                }
+
+                @if (ui.RemplacerToken)
+                {
+                    <div class="row g-2 align-items-center mb-3" style="max-width: 36rem;">
+                        <div class="col">
+                            <input type="password" class="form-control" placeholder="Nouveau token PennyLane"
+                                   autocomplete="new-password" @bind="ui.NouveauToken" @bind:event="oninput" />
+                        </div>
+                        <div class="col-auto">
+                            <button class="btn btn-primary btn-sm" disabled="@string.IsNullOrWhiteSpace(ui.NouveauToken)"
+                                    @onclick="() => RemplacerTokenAsync(cab.Id)">Enregistrer</button>
+                            <button class="btn btn-outline-secondary btn-sm ms-1"
+                                    @onclick="() => { ui.RemplacerToken = false; ui.NouveauToken = string.Empty; }">Annuler</button>
+                        </div>
+                    </div>
+                }
+                @if (ui.MessageToken is not null)
+                {
+                    <p class="small text-danger">@ui.MessageToken</p>
+                }
+
+                <h3 class="h6">Dossiers suivis</h3>
+                @if (cab.Dossiers.Count == 0)
+                {
+                    <p class="text-muted small">Aucun dossier suivi pour ce cabinet.</p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle">
+                            <thead>
+                                <tr>
+                                    <th>Nom</th>
+                                    <th>Id PennyLane</th>
+                                    <th>Actif</th>
+                                    <th>Backfill terminé</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var d in cab.Dossiers.OrderBy(x => x.Nom))
+                                {
+                                    <tr>
+                                        <td>@d.Nom</td>
+                                        <td><code>@d.PlCompanyId</code></td>
+                                        <td>@(d.Actif ? "oui" : "non")</td>
+                                        <td>@(d.BackfillTermine ? "oui ✓" : "non")</td>
+                                        <td>
+                                            <button class="btn btn-outline-primary btn-sm"
+                                                    @onclick="() => EnfilerJobAsync(d, BackupJobType.Backfill)">Backfill</button>
+                                            <button class="btn btn-outline-secondary btn-sm ms-1"
+                                                    @onclick="() => EnfilerJobAsync(d, BackupJobType.Diff)">Diff</button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+
+                <h3 class="h6 mt-3">Ajouter un dossier manuellement</h3>
+                <div class="row g-2 align-items-center" style="max-width: 36rem;">
+                    <div class="col-4">
+                        <input class="form-control form-control-sm" placeholder="Id PennyLane (ex. 100195)"
+                               @bind="ui.AjoutPlId" @bind:event="oninput" />
+                    </div>
+                    <div class="col">
+                        <input class="form-control form-control-sm" placeholder="Nom du dossier"
+                               @bind="ui.AjoutNom" @bind:event="oninput" />
+                    </div>
+                    <div class="col-auto">
+                        <button class="btn btn-primary btn-sm"
+                                disabled="@(string.IsNullOrWhiteSpace(ui.AjoutPlId) || string.IsNullOrWhiteSpace(ui.AjoutNom))"
+                                @onclick="() => AjouterDossierAsync(cab.Id)">Ajouter</button>
+                    </div>
+                </div>
+                @if (ui.MessageDossier is not null)
+                {
+                    <p class="small text-danger mt-1">@ui.MessageDossier</p>
+                }
+
+                <h3 class="h6 mt-3">Importer depuis PennyLane</h3>
+                <p class="text-muted small mb-2">
+                    Import limité à la première page (50 dossiers au maximum) en V1.
+                </p>
+                <button class="btn btn-outline-primary btn-sm" @onclick="() => ChargerImportAsync(cab)" disabled="@ui.ImportEnCours">
+                    @(ui.ImportEnCours ? "Interrogation de PennyLane…" : "Importer depuis PennyLane")
+                </button>
+                @if (ui.ImportErreur is not null)
+                {
+                    <p class="small text-danger mt-1">@ui.ImportErreur</p>
+                }
+                @if (ui.ImportChoix is not null)
+                {
+                    @if (ui.ImportChoix.Count == 0)
+                    {
+                        <p class="text-muted small mt-2">Aucun nouveau dossier à importer (tous déjà suivis, ou aucun visible).</p>
+                    }
+                    else
+                    {
+                        <div class="mt-2 border rounded p-2" style="max-height: 18rem; overflow-y: auto; max-width: 36rem;">
+                            @foreach (var choix in ui.ImportChoix)
+                            {
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" id="imp-@cab.Id-@choix.PlCompanyId" @bind="choix.Coche" />
+                                    <label class="form-check-label" for="imp-@cab.Id-@choix.PlCompanyId">
+                                        @choix.Nom <code class="small">@choix.PlCompanyId</code>
+                                    </label>
+                                </div>
+                            }
+                        </div>
+                        <button class="btn btn-primary btn-sm mt-2"
+                                disabled="@(!ui.ImportChoix.Any(c => c.Coche))"
+                                @onclick="() => ImporterSelectionAsync(cab.Id)">
+                            Ajouter la sélection (@ui.ImportChoix.Count(c => c.Coche))
+                        </button>
+                    }
+                }
+            </div>
+        </div>
+    }
+
+    <h3 class="h6 mt-3">Ajouter un cabinet</h3>
+    <div class="row g-2 align-items-center" style="max-width: 44rem;">
+        <div class="col">
+            <input class="form-control" placeholder="Nom du cabinet" @bind="_nouveauCabinetNom" @bind:event="oninput" />
+        </div>
+        <div class="col">
+            <input type="password" class="form-control" placeholder="Token PennyLane du cabinet"
+                   autocomplete="new-password" @bind="_nouveauCabinetToken" @bind:event="oninput" />
+        </div>
+        <div class="col-auto">
+            <button class="btn btn-primary"
+                    disabled="@(string.IsNullOrWhiteSpace(_nouveauCabinetNom) || string.IsNullOrWhiteSpace(_nouveauCabinetToken))"
+                    @onclick="AjouterCabinetAsync">Ajouter</button>
+        </div>
+    </div>
+    @if (_messageCabinet is not null)
+    {
+        <p class="small text-danger mt-1">@_messageCabinet</p>
+    }
+
+    @* ------------------------------ S3 ------------------------------ *@
+    <h2 class="h4 mt-5">Stockage S3 (immuable)</h2>
+    <p class="text-muted small">
+        Un espace S3 par client. Les credentials sont chiffrés au repos et ne sont jamais réaffichés.
+        @if (_s3 is not null)
+        {
+            <span class="text-success">Access key et secret configurés ✓ (laissez les champs vides pour les conserver).</span>
+        }
+    </p>
+
+    <div style="max-width: 36rem;">
+        <div class="mb-2">
+            <label class="form-label mb-0 small">Endpoint</label>
+            <input class="form-control" placeholder="https://s3.exemple.fr ou http://localhost:9000" @bind="_s3Endpoint" />
+        </div>
+        <div class="row g-2">
+            <div class="col">
+                <label class="form-label mb-0 small">Région</label>
+                <input class="form-control" placeholder="ex. us-east-1" @bind="_s3Region" />
+            </div>
+            <div class="col">
+                <label class="form-label mb-0 small">Bucket</label>
+                <input class="form-control" placeholder="nom-du-bucket" @bind="_s3Bucket" />
+            </div>
+        </div>
+        <div class="row g-2 mt-1">
+            <div class="col">
+                <label class="form-label mb-0 small">Access key @(_s3 is not null ? "(configurée ✓)" : "")</label>
+                <input type="password" class="form-control" autocomplete="new-password"
+                       placeholder="@(_s3 is not null ? "inchangée si vide" : "access key")" @bind="_s3AccessKey" />
+            </div>
+            <div class="col">
+                <label class="form-label mb-0 small">Secret @(_s3 is not null ? "(configuré ✓)" : "")</label>
+                <input type="password" class="form-control" autocomplete="new-password"
+                       placeholder="@(_s3 is not null ? "inchangé si vide" : "secret key")" @bind="_s3Secret" />
+            </div>
+        </div>
+        <div class="row g-2 mt-1 align-items-center">
+            <div class="col-auto form-check ms-2 mt-3">
+                <input class="form-check-input" type="checkbox" id="s3pathstyle" @bind="_s3PathStyle" />
+                <label class="form-check-label" for="s3pathstyle">Path style (recommandé pour MinIO)</label>
+            </div>
+            <div class="col">
+                <label class="form-label mb-0 small">Rétention Object Lock (jours, optionnel)</label>
+                <input class="form-control" placeholder="ex. 365 — vide = pas de rétention par défaut" @bind="_s3RetentionJours" />
+            </div>
+        </div>
+        <div class="mt-3">
+            <button class="btn btn-primary" @onclick="SauvegarderS3Async">Enregistrer</button>
+            <button class="btn btn-outline-primary ms-2" @onclick="TesterS3Async" disabled="@_s3TestEnCours">
+                @(_s3TestEnCours ? "Test en cours…" : "Tester la connexion")
+            </button>
+        </div>
+        @if (_s3Message is not null)
+        {
+            <p class="small mt-2 @(_s3MessageOk ? "text-success" : "text-danger")">@_s3Message</p>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private bool _charge;
+    private string? _erreur;
+    private Client? _client;
+    private List<Cabinet> _cabinets = [];
+    private S3Config? _s3;
+
+    // Ajout cabinet
+    private string _nouveauCabinetNom = "";
+    private string _nouveauCabinetToken = "";
+    private string? _messageCabinet;
+
+    // Formulaire S3 (les secrets restent write-only : jamais relus depuis la base vers ces champs)
+    private string _s3Endpoint = "";
+    private string _s3Region = "";
+    private string _s3Bucket = "";
+    private string _s3AccessKey = "";
+    private string _s3Secret = "";
+    private bool _s3PathStyle = true;
+    private string _s3RetentionJours = "";
+    private string? _s3Message;
+    private bool _s3MessageOk;
+    private bool _s3TestEnCours;
+
+    private string? _jobMessage;
+
+    private readonly Dictionary<Guid, CabinetUi> _ui = [];
+
+    private sealed class CabinetUi
+    {
+        public bool RemplacerToken;
+        public string NouveauToken = "";
+        public string? MessageToken;
+        public bool TestEnCours;
+        public bool? TestOk;
+        public string? TestResultat;
+        public string AjoutPlId = "";
+        public string AjoutNom = "";
+        public string? MessageDossier;
+        public bool ImportEnCours;
+        public string? ImportErreur;
+        public List<ImportChoixItem>? ImportChoix;
+    }
+
+    private sealed class ImportChoixItem
+    {
+        public long PlCompanyId { get; init; }
+        public string Nom { get; init; } = "";
+        public bool Coche { get; set; }
+    }
+
+    private CabinetUi Ui(Guid cabinetId)
+    {
+        if (!_ui.TryGetValue(cabinetId, out var ui))
+        {
+            ui = new CabinetUi();
+            _ui[cabinetId] = ui;
+        }
+        return ui;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await ChargerAsync();
+    }
+
+    /// <summary>Recharge toutes les données du client de la route. CLOISONNEMENT : chaque requête
+    /// filtre par l'Id du client — jamais de données d'un autre client sur cette page.</summary>
+    private async Task ChargerAsync()
+    {
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            _client = await db.Clients.AsNoTracking().FirstOrDefaultAsync(c => c.Id == Id);
+
+            if (_client is null)
+            {
+                _cabinets = [];
+                _s3 = null;
+            }
+            else
+            {
+                _cabinets = await db.Cabinets.AsNoTracking()
+                    .Where(k => k.ClientId == Id)
+                    .Include(k => k.Dossiers)
+                    .OrderBy(k => k.Nom)
+                    .ToListAsync();
+                _s3 = await db.S3Configs.AsNoTracking().FirstOrDefaultAsync(s => s.ClientId == Id);
+
+                // Champs non secrets du formulaire S3 (les credentials ne sont JAMAIS re-remplis).
+                if (_s3 is not null)
+                {
+                    _s3Endpoint = _s3.Endpoint;
+                    _s3Region = _s3.Region;
+                    _s3Bucket = _s3.Bucket;
+                    _s3PathStyle = _s3.PathStyle;
+                    _s3RetentionJours = _s3.RetentionJours?.ToString() ?? "";
+                }
+            }
+            _erreur = null;
+        }
+        catch (Exception ex)
+        {
+            _erreur = "Erreur de chargement : " + ex.Message;
+        }
+        finally
+        {
+            _charge = true;
+        }
+    }
+
+    // ------------------------------ Cabinets ------------------------------
+
+    private async Task AjouterCabinetAsync()
+    {
+        _messageCabinet = null;
+        var nom = _nouveauCabinetNom.Trim();
+        var token = _nouveauCabinetToken.Trim();
+        if (nom.Length == 0 || token.Length == 0)
+        {
+            _messageCabinet = "Le nom du cabinet et le token PennyLane sont requis.";
+            return;
+        }
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            db.Cabinets.Add(new Cabinet
+            {
+                ClientId = Id,
+                Nom = nom,
+                TokenChiffre = Protecteur.Protect(token) // chiffré dès la soumission, jamais stocké en clair
+            });
+            await db.SaveChangesAsync();
+            _nouveauCabinetNom = "";
+            _nouveauCabinetToken = "";
+            await ChargerAsync();
+        }
+        catch (Exception ex)
+        {
+            _messageCabinet = "Erreur lors de l'ajout du cabinet : " + ex.Message;
+        }
+    }
+
+    private async Task RemplacerTokenAsync(Guid cabinetId)
+    {
+        var ui = Ui(cabinetId);
+        ui.MessageToken = null;
+        var token = ui.NouveauToken.Trim();
+        if (token.Length == 0)
+        {
+            ui.MessageToken = "Le nouveau token est vide.";
+            return;
+        }
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var cab = await db.Cabinets.FirstOrDefaultAsync(k => k.Id == cabinetId && k.ClientId == Id);
+            if (cab is null)
+            {
+                ui.MessageToken = "Cabinet introuvable.";
+                return;
+            }
+            cab.TokenChiffre = Protecteur.Protect(token);
+            await db.SaveChangesAsync();
+            ui.NouveauToken = "";
+            ui.RemplacerToken = false;
+            ui.TestResultat = null;
+            ui.TestOk = null;
+            await ChargerAsync();
+        }
+        catch (Exception ex)
+        {
+            ui.MessageToken = "Erreur lors du remplacement du token : " + ex.Message;
+        }
+    }
+
+    private async Task TesterTokenAsync(Cabinet cab)
+    {
+        var ui = Ui(cab.Id);
+        ui.TestEnCours = true;
+        ui.TestResultat = null;
+        ui.TestOk = null;
+        try
+        {
+            if (cab.TokenChiffre.Length == 0)
+            {
+                ui.TestOk = false;
+                ui.TestResultat = "Aucun token défini pour ce cabinet.";
+                return;
+            }
+            var token = Protecteur.Unprotect(cab.TokenChiffre);
+            var page = await PennyLaneFactory.CreateFirmV1(token).ListCompaniesPageAsync(1, 1);
+            ui.TestOk = true;
+            ui.TestResultat = page.TotalItems is int total
+                ? $"Connexion PennyLane OK ✓ ({total} dossiers visibles)."
+                : "Connexion PennyLane OK ✓.";
+        }
+        catch (Exception ex)
+        {
+            ui.TestOk = false;
+            ui.TestResultat = "Échec du test : " + ex.Message;
+        }
+        finally
+        {
+            ui.TestEnCours = false;
+        }
+    }
+
+    // ------------------------------ Dossiers ------------------------------
+
+    private async Task AjouterDossierAsync(Guid cabinetId)
+    {
+        var ui = Ui(cabinetId);
+        ui.MessageDossier = null;
+
+        if (!long.TryParse(ui.AjoutPlId.Trim(), out var plId) || plId <= 0)
+        {
+            ui.MessageDossier = "L'identifiant PennyLane doit être un nombre entier positif.";
+            return;
+        }
+        var nom = ui.AjoutNom.Trim();
+        if (nom.Length == 0)
+        {
+            ui.MessageDossier = "Le nom du dossier est requis.";
+            return;
+        }
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var cab = await db.Cabinets.FirstOrDefaultAsync(k => k.Id == cabinetId && k.ClientId == Id);
+            if (cab is null)
+            {
+                ui.MessageDossier = "Cabinet introuvable.";
+                return;
+            }
+            var existe = await db.Dossiers.AnyAsync(d => d.CabinetId == cabinetId && d.PlCompanyId == plId);
+            if (existe)
+            {
+                ui.MessageDossier = $"Le dossier {plId} est déjà suivi pour ce cabinet.";
+                return;
+            }
+            db.Dossiers.Add(new Dossier { CabinetId = cabinetId, PlCompanyId = plId, Nom = nom });
+            await db.SaveChangesAsync();
+            ui.AjoutPlId = "";
+            ui.AjoutNom = "";
+            await ChargerAsync();
+        }
+        catch (Exception ex)
+        {
+            ui.MessageDossier = "Erreur lors de l'ajout du dossier : " + ex.Message;
+        }
+    }
+
+    private async Task ChargerImportAsync(Cabinet cab)
+    {
+        var ui = Ui(cab.Id);
+        ui.ImportEnCours = true;
+        ui.ImportErreur = null;
+        ui.ImportChoix = null;
+        try
+        {
+            if (cab.TokenChiffre.Length == 0)
+            {
+                ui.ImportErreur = "Aucun token défini pour ce cabinet.";
+                return;
+            }
+            var token = Protecteur.Unprotect(cab.TokenChiffre);
+            var page = await PennyLaneFactory.CreateFirmV1(token).ListCompaniesPageAsync(1, 50);
+            var dejaSuivis = cab.Dossiers.Select(d => d.PlCompanyId).ToHashSet();
+            ui.ImportChoix = page.Items
+                .Where(c => !dejaSuivis.Contains(c.Id))
+                .Select(c => new ImportChoixItem { PlCompanyId = c.Id, Nom = c.Name ?? $"Dossier {c.Id}" })
+                .OrderBy(c => c.Nom)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            ui.ImportErreur = "Échec de l'interrogation PennyLane : " + ex.Message;
+        }
+        finally
+        {
+            ui.ImportEnCours = false;
+        }
+    }
+
+    private async Task ImporterSelectionAsync(Guid cabinetId)
+    {
+        var ui = Ui(cabinetId);
+        var selection = ui.ImportChoix?.Where(c => c.Coche).ToList() ?? [];
+        if (selection.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var cab = await db.Cabinets.FirstOrDefaultAsync(k => k.Id == cabinetId && k.ClientId == Id);
+            if (cab is null)
+            {
+                ui.ImportErreur = "Cabinet introuvable.";
+                return;
+            }
+            var dejaSuivis = (await db.Dossiers
+                    .Where(d => d.CabinetId == cabinetId)
+                    .Select(d => d.PlCompanyId)
+                    .ToListAsync())
+                .ToHashSet();
+            var ajoutes = 0;
+            foreach (var choix in selection.Where(c => !dejaSuivis.Contains(c.PlCompanyId)))
+            {
+                db.Dossiers.Add(new Dossier { CabinetId = cabinetId, PlCompanyId = choix.PlCompanyId, Nom = choix.Nom });
+                ajoutes++;
+            }
+            await db.SaveChangesAsync();
+            ui.ImportChoix = null;
+            ui.ImportErreur = null;
+            _jobMessage = null;
+            await ChargerAsync();
+            Ui(cabinetId).MessageDossier = $"{ajoutes} dossier(s) importé(s).";
+        }
+        catch (Exception ex)
+        {
+            ui.ImportErreur = "Erreur lors de l'import : " + ex.Message;
+        }
+    }
+
+    // ------------------------------ Jobs ------------------------------
+
+    private async Task EnfilerJobAsync(Dossier dossier, BackupJobType type)
+    {
+        try
+        {
+            await FileJobs.EnqueueAsync(new BackupJob(dossier.Id, type));
+            var libelle = type == BackupJobType.Backfill ? "Backfill" : "Diff";
+            _jobMessage = $"Job {libelle} enfilé pour « {dossier.Nom} ».";
+        }
+        catch (Exception ex)
+        {
+            _erreur = "Impossible d'enfiler le job : " + ex.Message;
+        }
+    }
+
+    private async Task ToutSauvegarderAsync()
+    {
+        try
+        {
+            var dossiers = _cabinets.SelectMany(c => c.Dossiers).Where(d => d.Actif).ToList();
+            foreach (var d in dossiers)
+            {
+                await FileJobs.EnqueueAsync(new BackupJob(d.Id, BackupJobType.Backfill));
+            }
+            _jobMessage = dossiers.Count == 0
+                ? "Aucun dossier actif à sauvegarder."
+                : $"{dossiers.Count} job(s) Backfill enfilé(s) pour l'ensemble des dossiers actifs.";
+        }
+        catch (Exception ex)
+        {
+            _erreur = "Impossible d'enfiler les jobs : " + ex.Message;
+        }
+    }
+
+    // ------------------------------ S3 ------------------------------
+
+    private async Task SauvegarderS3Async()
+    {
+        _s3Message = null;
+        _s3MessageOk = false;
+
+        var endpoint = _s3Endpoint.Trim();
+        var region = _s3Region.Trim();
+        var bucket = _s3Bucket.Trim();
+        if (endpoint.Length == 0 || region.Length == 0 || bucket.Length == 0)
+        {
+            _s3Message = "Endpoint, région et bucket sont requis.";
+            return;
+        }
+
+        int? retention = null;
+        if (!string.IsNullOrWhiteSpace(_s3RetentionJours))
+        {
+            if (!int.TryParse(_s3RetentionJours.Trim(), out var jours) || jours <= 0)
+            {
+                _s3Message = "La rétention doit être un nombre de jours entier positif (ou vide).";
+                return;
+            }
+            retention = jours;
+        }
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var conf = await db.S3Configs.FirstOrDefaultAsync(s => s.ClientId == Id);
+            var nouvelleConfig = conf is null;
+            if (conf is null)
+            {
+                if (string.IsNullOrWhiteSpace(_s3AccessKey) || string.IsNullOrWhiteSpace(_s3Secret))
+                {
+                    _s3Message = "Access key et secret sont requis pour la première configuration.";
+                    return;
+                }
+                conf = new S3Config { ClientId = Id };
+                db.S3Configs.Add(conf);
+            }
+
+            conf.Endpoint = endpoint;
+            conf.Region = region;
+            conf.Bucket = bucket;
+            conf.PathStyle = _s3PathStyle;
+            conf.RetentionJours = retention;
+            if (!string.IsNullOrWhiteSpace(_s3AccessKey))
+            {
+                conf.AccessKeyChiffre = Protecteur.Protect(_s3AccessKey.Trim());
+            }
+            if (!string.IsNullOrWhiteSpace(_s3Secret))
+            {
+                conf.SecretChiffre = Protecteur.Protect(_s3Secret.Trim());
+            }
+            await db.SaveChangesAsync();
+
+            // Les champs secrets sont vidés après chiffrement : ils ne réaffichent jamais une valeur.
+            _s3AccessKey = "";
+            _s3Secret = "";
+            _s3MessageOk = true;
+            _s3Message = nouvelleConfig ? "Configuration S3 enregistrée ✓ (credentials chiffrés)." : "Configuration S3 mise à jour ✓.";
+            await ChargerAsync();
+        }
+        catch (Exception ex)
+        {
+            _s3Message = "Erreur lors de l'enregistrement : " + ex.Message;
+        }
+    }
+
+    private async Task TesterS3Async()
+    {
+        _s3Message = null;
+        _s3MessageOk = false;
+        _s3TestEnCours = true;
+        try
+        {
+            var endpoint = _s3Endpoint.Trim();
+            var region = _s3Region.Trim();
+            var bucket = _s3Bucket.Trim();
+            if (endpoint.Length == 0 || region.Length == 0 || bucket.Length == 0)
+            {
+                _s3Message = "Endpoint, région et bucket sont requis pour tester.";
+                return;
+            }
+
+            // Credentials : ceux saisis en priorité, sinon ceux déjà enregistrés (déchiffrés en mémoire seulement).
+            var accessKey = !string.IsNullOrWhiteSpace(_s3AccessKey)
+                ? _s3AccessKey.Trim()
+                : (_s3 is { AccessKeyChiffre.Length: > 0 } ? Protecteur.Unprotect(_s3.AccessKeyChiffre) : "");
+            var secret = !string.IsNullOrWhiteSpace(_s3Secret)
+                ? _s3Secret.Trim()
+                : (_s3 is { SecretChiffre.Length: > 0 } ? Protecteur.Unprotect(_s3.SecretChiffre) : "");
+            if (accessKey.Length == 0 || secret.Length == 0)
+            {
+                _s3Message = "Renseignez (ou enregistrez d'abord) l'access key et le secret avant de tester.";
+                return;
+            }
+
+            int? retention = int.TryParse(_s3RetentionJours.Trim(), out var jours) && jours > 0 ? jours : null;
+            var settings = new S3ConnectionSettings(endpoint, region, bucket, accessKey, secret, _s3PathStyle, retention);
+            var ok = await StorageFactory.Create(settings).CanConnectAsync();
+            _s3MessageOk = ok;
+            _s3Message = ok
+                ? "Connexion S3 OK ✓."
+                : "Connexion S3 impossible : endpoint ou credentials invalides.";
+        }
+        catch (Exception ex)
+        {
+            _s3Message = "Échec du test S3 : " + ex.Message;
+        }
+        finally
+        {
+            _s3TestEnCours = false;
+        }
+    }
+}

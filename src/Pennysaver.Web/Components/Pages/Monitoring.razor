@@ -1,0 +1,295 @@
+@page "/"
+@implements IAsyncDisposable
+@inject IMonitoringQueries Requetes
+@inject IBackupJobQueue FileJobs
+
+<PageTitle>Monitoring — Keltech PennySaver</PageTitle>
+
+<h1>Monitoring</h1>
+
+@if (_erreurChargement is not null)
+{
+    <div class="alert alert-danger" role="alert">
+        Erreur de chargement du monitoring : @_erreurChargement
+    </div>
+}
+
+<div class="alert alert-light border d-flex align-items-center py-2" role="status">
+    <span>Jobs en attente : <strong>@_jobsEnAttente</strong></span>
+    @if (_derniereMajUtc is not null)
+    {
+        <span class="text-muted ms-auto small">
+            Actualisé à @_derniereMajUtc.Value.ToLocalTime().ToString("HH:mm:ss") — rafraîchissement automatique toutes les 5 s
+        </span>
+    }
+</div>
+
+@if (_etats is null)
+{
+    <p><em>Chargement…</em></p>
+}
+else if (_etats.Count == 0)
+{
+    <p class="text-muted">
+        Aucun dossier suivi pour le moment.
+        Rendez-vous dans <a href="config">Configuration</a> pour ajouter un client, un cabinet et ses dossiers.
+    </p>
+}
+else
+{
+    @foreach (var gClient in _etats.GroupBy(e => new { e.ClientId, e.ClientNom }))
+    {
+        <h2 class="h4 mt-4">@gClient.Key.ClientNom</h2>
+
+        @foreach (var gCabinet in gClient.GroupBy(e => new { e.CabinetId, e.CabinetNom }))
+        {
+            <h3 class="h6 text-muted mt-2">Cabinet : @gCabinet.Key.CabinetNom</h3>
+            <div class="table-responsive">
+                <table class="table table-sm table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th>Dossier</th>
+                            <th>Id PennyLane</th>
+                            <th>Backfill</th>
+                            <th>Dernier run</th>
+                            <th class="text-end">Pièces</th>
+                            <th class="text-end">Volume</th>
+                            <th>Dernier changelog</th>
+                            <th>Alerte</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var e in gCabinet.OrderBy(x => x.DossierNom))
+                        {
+                            <tr>
+                                <td>@e.DossierNom</td>
+                                <td><code>@e.PlCompanyId</code></td>
+                                <td>
+                                    @if (e.BackfillTermine)
+                                    {
+                                        <span class="badge bg-success">Terminé</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-secondary">Incomplet</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (e.DernierRunUtc is null)
+                                    {
+                                        <span class="text-muted">jamais</span>
+                                    }
+                                    else
+                                    {
+                                        <span>@LibelleType(e.DernierRunType)</span>
+                                        <span class="badge @ClasseStatut(e.DernierRunStatut)">@LibelleStatut(e.DernierRunStatut)</span>
+                                        <span class="text-muted small">@e.DernierRunUtc.Value.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</span>
+                                    }
+                                </td>
+                                <td class="text-end">@e.NbPieces</td>
+                                <td class="text-end">@Volume(e.VolumeOctets)</td>
+                                <td>
+                                    @if (e.DernierChangelogUtc is null)
+                                    {
+                                        <span class="text-muted">jamais</span>
+                                    }
+                                    else
+                                    {
+                                        <span>@e.DernierChangelogUtc.Value.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</span>
+                                        <span class="text-muted small">(il y a @AgeJours(e.DernierChangelogUtc.Value) j)</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (e.Alerte == AlerteNiveau.Rouge)
+                                    {
+                                        <span class="badge bg-danger" title="@e.AlerteMessage">Rouge</span>
+                                        <div class="small text-danger">@e.AlerteMessage</div>
+                                    }
+                                    else if (e.Alerte == AlerteNiveau.Orange)
+                                    {
+                                        <span class="badge bg-warning text-dark" title="@e.AlerteMessage">Orange</span>
+                                        <div class="small text-muted">@e.AlerteMessage</div>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">—</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+}
+
+<h2 class="h4 mt-5">Erreurs récentes</h2>
+@if (_erreurs.Count == 0)
+{
+    <p class="text-muted">Aucune erreur récente.</p>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-sm align-middle">
+            <thead>
+                <tr>
+                    <th>Date</th>
+                    <th>Client</th>
+                    <th>Dossier</th>
+                    <th>Message</th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (var i = 0; i < _erreurs.Count; i++)
+                {
+                    var idx = i;
+                    var err = _erreurs[idx];
+                    var longMessage = err.Message.Length > LongueurTroncature;
+                    var deplie = _erreursDepliees.Contains(idx);
+                    <tr>
+                        <td class="text-nowrap">@err.QuandUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</td>
+                        <td>@err.ClientNom</td>
+                        <td>@err.DossierNom</td>
+                        <td>
+                            @if (!longMessage)
+                            {
+                                <span class="text-danger">@err.Message</span>
+                            }
+                            else if (deplie)
+                            {
+                                <span class="text-danger" style="white-space: pre-wrap;">@err.Message</span>
+                                <button class="btn btn-link btn-sm p-0 ms-1 align-baseline" @onclick="() => BasculerDetail(idx)">replier</button>
+                            }
+                            else
+                            {
+                                <span class="text-danger">@(err.Message[..LongueurTroncature])…</span>
+                                <button class="btn btn-link btn-sm p-0 ms-1 align-baseline" @onclick="() => BasculerDetail(idx)">détail</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private const int LongueurTroncature = 120;
+
+    private IReadOnlyList<DossierEtat>? _etats;
+    private IReadOnlyList<ErreurRecente> _erreurs = [];
+    private int _jobsEnAttente;
+    private string? _erreurChargement;
+    private DateTimeOffset? _derniereMajUtc;
+    private readonly HashSet<int> _erreursDepliees = [];
+
+    private readonly CancellationTokenSource _cts = new();
+    private PeriodicTimer? _timer;
+    private Task? _boucle;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ChargerAsync(_cts.Token);
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && _timer is null)
+        {
+            _timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+            _boucle = BoucleRafraichissementAsync();
+        }
+    }
+
+    private async Task BoucleRafraichissementAsync()
+    {
+        try
+        {
+            while (await _timer!.WaitForNextTickAsync(_cts.Token))
+            {
+                await ChargerAsync(_cts.Token);
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // arrêt normal à la fermeture du composant
+        }
+    }
+
+    private async Task ChargerAsync(CancellationToken ct)
+    {
+        try
+        {
+            _etats = await Requetes.GetEtatsAsync(ct);
+            _erreurs = await Requetes.GetErreursRecentesAsync(20, ct);
+            _jobsEnAttente = FileJobs.EnAttente;
+            _derniereMajUtc = DateTimeOffset.UtcNow;
+            _erreurChargement = null;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _erreurChargement = ex.Message;
+        }
+    }
+
+    private void BasculerDetail(int index)
+    {
+        if (!_erreursDepliees.Remove(index))
+        {
+            _erreursDepliees.Add(index);
+        }
+    }
+
+    private static string Volume(long octets) => octets switch
+    {
+        < 1024 => $"{octets} o",
+        < 1024 * 1024 => $"{octets / 1024.0:0.#} Ko",
+        < 1024L * 1024 * 1024 => $"{octets / (1024.0 * 1024):0.#} Mo",
+        _ => $"{octets / (1024.0 * 1024 * 1024):0.##} Go"
+    };
+
+    private static int AgeJours(DateTimeOffset quandUtc) =>
+        Math.Max(0, (int)(DateTimeOffset.UtcNow - quandUtc).TotalDays);
+
+    private static string LibelleType(RunType? type) => type switch
+    {
+        RunType.Backfill => "Backfill",
+        RunType.Diff => "Diff",
+        _ => "?"
+    };
+
+    private static string LibelleStatut(RunStatut? statut) => statut switch
+    {
+        RunStatut.Ok => "Ok",
+        RunStatut.Ko => "Ko",
+        RunStatut.Running => "En cours",
+        _ => "?"
+    };
+
+    private static string ClasseStatut(RunStatut? statut) => statut switch
+    {
+        RunStatut.Ok => "bg-success",
+        RunStatut.Ko => "bg-danger",
+        RunStatut.Running => "bg-primary",
+        _ => "bg-secondary"
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        _cts.Cancel();
+        _timer?.Dispose();
+        if (_boucle is not null)
+        {
+            try { await _boucle; }
+            catch { /* déjà journalisé côté boucle */ }
+        }
+        _cts.Dispose();
+    }
+}
