@@ -25,12 +25,18 @@ Porté par Keltech/AFID. Premier client : **AVEIA** (Julien Gentile).
 - Scripts POC : Python stdlib (urllib) pour l'API REST ; `pg8000` pour les scripts Data Sharing archivés.
 - Compte utilisé jusqu'ici = **compte de test/training** PennyLane (dossier de démo `100195`, 1485 dossiers). Rien de sensible, « on ne peut rien casser » (dixit le client).
 
-## Prochaines étapes techniques (voir docs/06)
+## État (09/07/2026) et prochaines étapes (voir docs/06 et docs/08)
 
-1. Tester les **changelogs** (diff incrémental) — dernière brique non prouvée.
-2. Confirmer le **lettrage** (`EcritureLet`) sur un cas facture↔règlement.
-3. Identifier l'endpoint **GED pure** (docs non rattachés à une écriture).
-4. Cadrer la **V1** (.NET) et/ou rédiger la **proposition** AVEIA.
+- ✅ Changelogs, lettrage : prouvés (docs/03 §7-8). ✅ **V1 .NET livrée** (branche
+  `v1-fable-autonome`, preuves : docs/08) : backfill réel + diff changelog + UI Blazor +
+  chiffrement AES-GCM + S3 Object Lock (MinIO), 141 tests verts.
+- ✅ **GED trouvée et prouvée** (docs/03 §9) : `GET /companies/{id}/dms/files` — attention,
+  le chemin est `dms/files` AVEC un slash, `dms_files` → 404. Sauvegarde GED = V1.x.
+- Décisions récentes : UI derrière **Caddy** ; **rétention Object Lock 10 ans, bucket au nom
+  d'AVEIA** ; outil de rotation de clé maître reporté (docs/06 n° 9-11).
+- ⚠️ Tokens PennyLane : **expiration 6 mois** (test : 08/01/2027) — prévoir renouvellement.
+- Reste : proposition commerciale AVEIA (docs/05), P1/P2 (nb cabinets, scopes token prod —
+  inclure `dms_files:readonly` explicitement), choix fournisseur S3 (P7).
 
 ## Style
 

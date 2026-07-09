@@ -188,8 +188,12 @@ invariante des clés, requêtes monitoring bornées (SQL, fenêtre 90 j).
 4. **Rotation de `PENNYSAVER_MASTER_KEY`** → ✅ tranché : outil de re-chiffrement **reporté V1.x** ;
    procédure V1 = re-saisie des secrets dans l'UI ; la clé maître doit être conservée dans un
    gestionnaire de mots de passe (clé perdue = secrets irrécupérables).
-5. **Products / GED pure** → ✅ statu quo confirmé : on laisse comme ça pour la V1 ; scopes à
-   demander sur le token de prod le moment venu (le client v2 est prêt pour une 7ᵉ ressource).
+5. **Products / GED pure** → ✅ statu quo confirmé pour la V1. **Mise à jour 09/07 après-midi** :
+   la GED a finalement été trouvée et prouvée (`GET /companies/{id}/dms/files` — le chemin est
+   `dms/files` avec un slash, d'où les 404 initiaux ; listing + arborescence + téléchargement
+   binaire OK sur 100195, cf. docs/03 §9). Sa sauvegarde (miroir de l'arborescence vers S3) est
+   la candidate naturelle V1.x ; le changelog GED demande le scope `dms_files:readonly` sur le
+   token de prod.
 
 ## 6. Chiffres du run
 

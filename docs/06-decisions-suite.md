@@ -34,7 +34,7 @@
 |---|---|---|
 | P1 | Combien de cabinets (« firms ») dans le groupe AVEIA ? → nb de tokens | dimensionnement, débit |
 | P2 | Scopes du **token de prod** : `exports:fec` + `ledger_entries:readonly` sûrs ; ajouter `products:readonly` (changelog produits), et `customer_invoices:readonly` / `supplier_invoices:readonly` **seulement si** on veut lire le contenu des factures (le changelog v2 de ces ressources marche déjà sans) ; `dms_files:readonly` si GED | accès |
-| P3 | Endpoint de la **GED pure** (docs non rattachés à une écriture) — `dms_files` en 404 sous Firm ; **sondé le 09/07/2026 sur la Company API v2 avec le token de test : 404 partout** (`dms_files`, `documents`, `files` + leurs changelogs). Introuvable avec ce token ; dernier levier = scope `dms_files:readonly` sur le token de prod (cf. P2), re-sonder une fois obtenu, sinon poser la question à PennyLane | périmètre GED |
+| ~~P3~~ | ✅ **RÉSOLU (09/07/2026).** GED accessible sous Firm v1 : le chemin est **`dms/files`** (slash !), pas `dms_files` — d'où nos 404. `GET /companies/{id}/dms/files` (curseur) + `/dms/folders` (arborescence) + téléchargement binaire **prouvés en réel** sur 100195. Changelog `/changelogs/dms_files` → 403 avec le token de test (exige `dms_files:readonly` explicitement → à inclure dans P2). Détails : `03-poc-resultats.md` §9. Sauvegarde GED = extension V1.x (miroir de l'arborescence `path` vers S3) | périmètre GED |
 | ~~P4~~ | ✅ **RÉSOLU (08/07/2026).** Changelog = **Company API v2** `GET /v2/changelogs/{res}` + header `X-Company-Id`. `operation` insert/update (delete non observé, champ prévu) ; pagination **curseur** (`has_more`/`next_cursor`) ; ordre chrono croissant ; `start_date` = **date-time ISO8601** ; **rétention = 28 jours pile** (≥29 j → 422 `too old`). Détails : `03-poc-resultats.md` §7 | diff incrémental |
 | ~~P5~~ | ✅ **RÉSOLU (08/07/2026).** `EcritureLet` du FEC chaîne facture ↔ règlement (dossier 100195, exercice 2022 : code `A` reliant journal HA ↔ BQ1). Détails : `03-poc-resultats.md` §8 | complétude lien |
 | P6 | **Métadonnées fiscales** (régime, TVA, forme jur.) : dépendent du déblocage Data Sharing, ou source alternative (KBIS) | param. entreprise |
@@ -59,5 +59,8 @@
   format des IDs d'écriture, retrait filtres `updated_at`). Construire d'emblée « v2 2026 ».
   → d'où l'importance du packaging Docker + MAJ centralisée.
 - `file_url` (FEC et pièces) **expirent en 30 min** : télécharger dans la foulée.
+- **Les tokens PennyLane expirent au bout de 6 mois** (constaté sur le token de test :
+  08/07/2026 → 08/01/2027). Prévoir le renouvellement dans la procédure d'exploitation et une
+  alerte avant échéance (V1.x : date d'expiration sur le Cabinet + alerte monitoring).
 - Pas d'idempotency côté PennyLane sur les créations → **dédup** côté sauvegarde (clé = id ressource,
   attention au changement de format d'ID d'écriture en 2026).

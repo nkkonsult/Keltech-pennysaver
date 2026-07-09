@@ -265,6 +265,31 @@ Script : `poc/pl_changelog.py` (fonction `analyse_lettrage`).
 
 ---
 
+## 9. GED / DMS ✅ (sondé le 09/07/2026 — P3 résolu)
+
+Le piège qui nous a coûté deux faux 404 : le chemin est **`dms/files`** (avec un slash),
+pas `dms_files`. Prouvé en réel sur le dossier 100195 :
+
+- **Lister les fichiers** : `GET /companies/{id}/dms/files?limit=&cursor=` → **200**.
+  Items : `{ id, name, path, parent_folder{id}, url, created_at, updated_at }` —
+  `path` = arborescence GED (ex. `/Dossier annuel/Exercice 2021/FEC`), `url` = présignée
+  ActiveStorage (même canal que les pièces, à consommer immédiatement).
+  Filtre `filter=[{"field":"parent_folder_id","operator":"eq","value":"..."}]` disponible.
+- **Lister les dossiers** : `GET /companies/{id}/dms/folders` → **200** (arborescence complète,
+  chaque dossier référence l'URL de listing filtré de ses fichiers).
+- **Télécharger le binaire** : ✅ prouvé (GET sans Authorization sur l'`url` → 200, contenu intact).
+- **Changelog GED** : `GET /companies/{id}/changelogs/dms_files` (Firm v1, curseur + `start_date`
+  RFC3339, **même mur des 28 jours**, doc `firm-pennylane.readme.io`) → **403 avec le token de
+  test actuel** (« requires scope dms_files:readonly ») alors que le listing passe — le scope du
+  token couvre `dms/files` mais pas son changelog. → ajouter explicitement `dms_files:readonly`
+  à la demande de token de prod (P2). En attendant, l'incrémental GED = re-balayage complet du
+  listing (dédup par `id` + `updated_at`), volumétrie faible.
+
+⚠️ Vigilance opérationnelle découverte au passage : le **token expire au bout de 6 mois**
+(celui de test : 08/07/2026 → 08/01/2027). Prévoir le renouvellement + une alerte avant échéance.
+
+---
+
 ## Synthèse : le périmètre AVEIA vs ce qui est prouvé
 
 | Élément demandé | Faisable via API REST | Prouvé |
@@ -276,7 +301,7 @@ Script : `poc/pl_changelog.py` (fonction `analyse_lettrage`).
 | **Synchro incrémentale (changelog)** | ✅ **Company API v2** `/changelogs/{res}` + `X-Company-Id` | ✅ |
 | Paramétrage comptable | ✅ journals/comptes/banques/exercices | ✅ |
 | Métadonnées fiscales (régime, TVA, forme jur.) | ❌ (Data Sharing seulement) | — |
-| GED pure (docs hors écritures) | ❓ endpoint à identifier | — |
+| GED pure (docs hors écritures) | ✅ `GET /companies/{id}/dms/files` + `dms/folders` (§9) | ✅ (listing + download ; changelog = scope prod) |
 
 > **Toute la chaîne technique est désormais prouvée** (FEC, justificatifs, jointure, lettrage,
 > diff incrémental). Il ne reste **aucune brique technique bloquante** : le POC couvre l'intégralité
