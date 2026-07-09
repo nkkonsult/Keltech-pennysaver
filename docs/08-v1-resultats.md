@@ -176,20 +176,20 @@ invariante des clés, requêtes monitoring bornées (SQL, fenêtre 90 j).
 - **Import PennyLane limité à la page 1 (50 dossiers)** dans l'UI (indiqué à l'écran). Pagination
   complète triviale à ajouter ; le compte AVEIA réel a ~4000 dossiers → à faire en V1.x.
 
-## 5. Questions laissées à l'humain
+## 5. Questions laissées à l'humain — réponses du 09/07/2026 (cf. docs/06, décisions 9-11)
 
-1. **Authentification de l'UI** pour un VPS partagé : reverse-proxy (Caddy/Traefik) + Basic/OIDC ?
-   VPN ? L'UI reste sur loopback d'ici là.
-2. **Rétention Object Lock par défaut** : quelle durée contractuelle pour AVEIA (10 ans ?) ?
-   Le champ existe par S3Config (`RetentionJours`, COMPLIANCE) ; vide = versioning seul (averti
-   dans l'UI).
-3. **Chiffrer aussi PostgreSQL au repos ?** (les données métier — PieceIndex, noms de dossiers —
-   ne sont pas chiffrées ; seuls les secrets le sont). Dépend de l'hébergement retenu (P7 docs/06).
-4. **Stratégie de rotation de `PENNYSAVER_MASTER_KEY`** : le canari détecte une mauvaise clé,
-   mais il n'y a pas d'outil de re-chiffrement (déchiffrer avec l'ancienne / re-chiffrer avec la
-   nouvelle). À prévoir avant la prod.
-5. **Products** (`products:readonly`) et **GED pure** (P3 docs/06) : scopes à demander sur le
-   token de prod ; le client v2 est prêt à recevoir une 7ᵉ ressource.
+1. **Authentification de l'UI** → ✅ tranché : **Caddy en reverse proxy** (auth + HTTPS), app
+   maintenue sur loopback.
+2. **Rétention Object Lock** → ✅ tranché : **10 ans (3650 j), bucket au nom d'AVEIA**. Le verrou
+   protège au niveau API S3 ; un compte fournisseur résilié est supprimé malgré le lock — le
+   client propriétaire porte son propre risque d'arrêt de paiement (détail : docs/06 décision 10).
+3. **Chiffrer aussi PostgreSQL au repos ?** — encore ouvert (dépend de l'hébergement retenu,
+   P7 docs/06 : fournisseur/région à choisir).
+4. **Rotation de `PENNYSAVER_MASTER_KEY`** → ✅ tranché : outil de re-chiffrement **reporté V1.x** ;
+   procédure V1 = re-saisie des secrets dans l'UI ; la clé maître doit être conservée dans un
+   gestionnaire de mots de passe (clé perdue = secrets irrécupérables).
+5. **Products / GED pure** → ✅ statu quo confirmé : on laisse comme ça pour la V1 ; scopes à
+   demander sur le token de prod le moment venu (le client v2 est prêt pour une 7ᵉ ressource).
 
 ## 6. Chiffres du run
 

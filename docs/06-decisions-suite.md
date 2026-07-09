@@ -12,7 +12,21 @@
 6. **Backfill reprenable + diff via changelogs** ; changelog démarré dès J1 (rétention **28 j pile**,
    validée). Canal = **Company API v2** (`/v2/changelogs/{res}` + `X-Company-Id`), pas la Firm API.
 7. **Nommage** `{PieceRef}__{invoice_number}__{tiers}.pdf` + `index_pieces.csv` (avec sha256).
-8. **Stack .NET 10** pressentie.
+8. **Stack .NET 10** pressentie. → ✅ confirmée et livrée (V1, cf. `08-v1-resultats.md`).
+9. **(09/07/2026) Exposition de l'UI : Caddy en reverse proxy** devant l'app (authentification +
+   HTTPS). L'app reste bindée sur 127.0.0.1 (compose) ; aucun changement côté code.
+10. **(09/07/2026) Rétention Object Lock : 10 ans, bucket au nom d'AVEIA.** Mode COMPLIANCE,
+    champ `RetentionJours` = 3650 dans la config S3 du client. Rappel important : le verrou joue
+    au niveau de l'**API S3** (anti-ransomware, anti-erreur), pas au niveau du **contrat** — un
+    compte fournisseur résilié/impayé est supprimé malgré le lock. Le client propriétaire du
+    bucket porte donc son propre risque d'arrêt de paiement (responsabilité au bon endroit) ;
+    si un jour Keltech héberge pour un client, prévoir la clause de résiliation (préavis,
+    remise de copie, fermeture de l'espace).
+11. **(09/07/2026) Outil de rotation de la clé maître : reporté (V1.x).** Le canari au démarrage
+    détecte une clé qui ne correspond plus ; en cas de rotation, la procédure V1 = re-saisir les
+    tokens/credentials dans l'UI (acceptable à faible volume). Consigne d'exploitation :
+    conserver `PENNYSAVER_MASTER_KEY` dans un gestionnaire de mots de passe — clé perdue =
+    secrets en base irrécupérables.
 
 ## Points ouverts (à lever)
 
@@ -24,17 +38,17 @@
 | ~~P4~~ | ✅ **RÉSOLU (08/07/2026).** Changelog = **Company API v2** `GET /v2/changelogs/{res}` + header `X-Company-Id`. `operation` insert/update (delete non observé, champ prévu) ; pagination **curseur** (`has_more`/`next_cursor`) ; ordre chrono croissant ; `start_date` = **date-time ISO8601** ; **rétention = 28 jours pile** (≥29 j → 422 `too old`). Détails : `03-poc-resultats.md` §7 | diff incrémental |
 | ~~P5~~ | ✅ **RÉSOLU (08/07/2026).** `EcritureLet` du FEC chaîne facture ↔ règlement (dossier 100195, exercice 2022 : code `A` reliant journal HA ↔ BQ1). Détails : `03-poc-resultats.md` §8 | complétude lien |
 | P6 | **Métadonnées fiscales** (régime, TVA, forme jur.) : dépendent du déblocage Data Sharing, ou source alternative (KBIS) | param. entreprise |
-| P7 | **S3** : possédé par Keltech ou par le client ? Où (Europe) ? | RGPD, facturation, pitch |
+| P7 | **S3** : ✅ propriété tranchée (09/07/2026) — **au nom du client (AVEIA)**, rétention Object Lock 10 ans (décision n°10). Reste à choisir le fournisseur/région concret (OVH / Scaleway / AWS Paris) | RGPD, facturation, pitch |
 | P8 | Cadre **contractuel** PennyLane : qualifier la sauvegarde comme « intended use » (CGU restreignent la copie massive ; pas de SLA ; resp. plafonnée 50 €) | juridique |
 
 ## Prochaines étapes
 
 - ~~**A. Dérisquer le dernier point technique**~~ : ✅ **FAIT (08/07/2026)** — changelogs (P4) et
   lettrage (P5) prouvés en réel. **Plus aucune brique technique bloquante.** (`03` §7-8.)
-- **B. Cadrer la V1** : squelette .NET (Worker + SQLite + client PennyLane + connecteur S3 + UI mini),
-  format du fichier de config, arborescence S3, planning. **← prochaine étape technique.**
-  Prévoir le client v2 (base `/api/external/v2`, header `X-Company-Id`) **à côté** du client Firm v1
-  (base `/firm/v1`) : les deux cohabitent (FEC/ledger_entries en Firm, changelogs en v2).
+- ~~**B. Cadrer la V1**~~ : ✅ **FAIT (08/07/2026)** — V1 fonctionnelle livrée en run autonome :
+  plan `07b-plan-v1.md`, résultats et preuves `08-v1-resultats.md` (backfill réel + changelog v2
+  + UI Blazor + chiffrement + WORM MinIO, 141 tests verts). Clients Firm v1 et Company v2 cohabitent
+  comme prévu.
 - **C. Proposition commerciale AVEIA** : concept + périmètre **prouvé par le POC** + devis (`05`).
 - **D. Côté client** : poser P1 (nb de cabinets) et P7 (S3) à Samuel/Julien ; demander un token
   de prod avec les bons scopes (P2).
