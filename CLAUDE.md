@@ -30,8 +30,10 @@ Porté par Keltech/AFID. Premier client : **AVEIA** (Julien Gentile).
 - ✅ Changelogs, lettrage : prouvés (docs/03 §7-8). ✅ **V1 .NET livrée** (branche
   `v1-fable-autonome`, preuves : docs/08) : backfill réel + diff changelog + UI Blazor +
   chiffrement AES-GCM + S3 Object Lock (MinIO), 141 tests verts.
-- ✅ **GED trouvée et prouvée** (docs/03 §9) : `GET /companies/{id}/dms/files` — attention,
-  le chemin est `dms/files` AVEC un slash, `dms_files` → 404. Sauvegarde GED = V1.x.
+- ✅ **GED trouvée, prouvée ET sauvegardée** (docs/03 §9) : `GET /companies/{id}/dms/files` —
+  attention, le chemin est `dms/files` AVEC un slash, `dms_files` → 404. La sauvegarde GED et le
+  **grand livre analytique** (export xlsx par exercice) sont dans la V1, activables par client
+  (`Client.SauvegarderGed` / `SauvegarderGrandLivre`, défaut activé).
 - Décisions récentes : UI derrière **Caddy** ; **rétention Object Lock 10 ans, bucket au nom
   d'AVEIA** ; outil de rotation de clé maître reporté (docs/06 n° 9-11).
 - ⚠️ Tokens PennyLane : **expiration 6 mois** (test : 08/01/2027) — prévoir renouvellement.

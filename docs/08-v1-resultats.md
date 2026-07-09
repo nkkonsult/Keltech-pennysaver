@@ -109,6 +109,33 @@ correctif sécurité, la résolution IPv6 de `localhost` faisait rater la détec
 
 ---
 
+### 1.6 Extension du 09/07 après-midi : GED + grand livre analytique ✅
+
+À la découverte de l'endpoint GED (§5 pt 5, docs/03 §9), la sauvegarde a été étendue le jour même,
+avec **options par client** (cases dans la fiche client, activées par défaut) :
+
+- **GED** : balayage curseur de `dms/files`, miroir de l'arborescence d'origine sous
+  `{dossier}/ged/…/{nom}__{idFichier}.{ext}`, index `GedIndex` (dédup par id de fichier,
+  re-téléchargement quand le `updated_at` PennyLane change), manifest `ged_index.csv`, reprise
+  mi-balayage par checkpoint.
+- **Grand livre analytique** : export asynchrone par exercice (même modèle que le FEC, mêmes
+  règles de ré-export à la clôture), fichier **xlsx** natif PennyLane.
+
+Preuve exécutée (test d'intégration réel, 48 s, vert) :
+
+```
+RunReport backfill : statut=Ok pièces=62 volume=41831341 o erreurs=aucune
+GED : 48 objets sous ged/ — GedIndex : 48 lignes, sha256 et chemins GED remplis
+Grand livre vérifié : .../2023/grand_livre_2023-01-01_2023-12-31.xlsx (195020 o, magic PK zip/xlsx)
+```
+
+Bilan tests après extension : **159 unitaires verts** (+19) + le test réel étendu.
+Limite connue : le **changelog GED** (`/changelogs/dms_files`) exige le scope `dms_files:readonly`
+absent du token de test → l'incrémental GED se fait par re-balayage du listing (dédup
+`updated_at`), efficace à cette volumétrie ; scope à inclure dans le token de prod (P2).
+
+---
+
 ## 2. Vérification adversariale : 23 findings, tous traités
 
 5 vérificateurs indépendants (crypto, streaming/téléchargements, curseur changelog, WORM S3,
