@@ -203,4 +203,26 @@ public class MonitoringQueriesTests : IDisposable
         Assert.Equal("Dossier Démo", erreurs[0].DossierNom);
         Assert.Equal("AVEIA", erreurs[0].ClientNom);
     }
+
+    [Fact]
+    public async Task Activite_recente_tous_statuts_antichronologique_et_bornee()
+    {
+        using var db = _h.Db.CreerContexte();
+        var (_, _, dossier) = _h.Semer(db);
+        SemerRun(dossier.Id, RunType.Backfill, RunStatut.Ok, TimeSpan.FromDays(3), volume: 5000);
+        SemerRun(dossier.Id, RunType.Diff, RunStatut.Ko, TimeSpan.FromDays(2), erreurs: "panne");
+        SemerRun(dossier.Id, RunType.Diff, RunStatut.Ok, TimeSpan.FromDays(1), volume: 200);
+
+        var activite = await _h.CreerMonitoring().GetActiviteRecenteAsync(max: 2);
+
+        // Contrairement aux erreurs récentes, les runs sains sont inclus ; borné à max, plus récent d'abord.
+        Assert.Equal(2, activite.Count);
+        Assert.Equal(RunStatut.Ok, activite[0].Statut);
+        Assert.Equal(200, activite[0].VolumeOctets);
+        Assert.Equal(RunStatut.Ko, activite[1].Statut);
+        Assert.Equal("panne", activite[1].Erreurs);
+        Assert.Equal("Dossier Démo", activite[0].DossierNom);
+        Assert.Equal("AVEIA", activite[0].ClientNom);
+        Assert.Equal(Harnais.Depart - TimeSpan.FromDays(1), activite[0].DebutUtc);
+    }
 }

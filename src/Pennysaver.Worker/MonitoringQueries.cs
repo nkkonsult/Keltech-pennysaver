@@ -172,4 +172,33 @@ public sealed class MonitoringQueries(
                 r.Erreurs ?? $"Run {r.Type} en échec sans détail."))
             .ToList();
     }
+
+    public async Task<IReadOnlyList<ActiviteRecente>> GetActiviteRecenteAsync(int max = 50, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+
+        // Même contrat que GetErreursRecentesAsync (tri + LIMIT en SQL, FromSql paramétré),
+        // mais TOUS les runs : le fil d'activité montre aussi ce qui s'est bien passé.
+        var rapports = await db.RunReports
+            .FromSql($"""
+                SELECT * FROM "RunReports"
+                ORDER BY "DebutUtc" DESC
+                LIMIT {max}
+                """)
+            .AsNoTracking()
+            .Include(r => r.Dossier).ThenInclude(d => d!.Cabinet).ThenInclude(c => c!.Client)
+            .ToListAsync(ct);
+
+        return rapports
+            .OrderByDescending(r => r.DebutUtc) // l'ordre du sous-select n'est pas garanti après composition
+            .Select(r => new ActiviteRecente(
+                r.DossierId,
+                r.Dossier!.Nom,
+                r.Dossier.Cabinet!.Nom,
+                r.Dossier.Cabinet.Client!.Nom,
+                r.Type, r.Statut,
+                r.DebutUtc, r.FinUtc,
+                r.NbPieces, r.VolumeOctets, r.Erreurs))
+            .ToList();
+    }
 }

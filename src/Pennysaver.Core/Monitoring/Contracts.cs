@@ -25,8 +25,16 @@ public sealed record DossierEtat(
 
 public sealed record ErreurRecente(DateTimeOffset QuandUtc, Guid DossierId, string DossierNom, string ClientNom, string Message);
 
+/// <summary>Un run récent (tous statuts confondus) pour le fil d'activité du dashboard.</summary>
+public sealed record ActiviteRecente(
+    Guid DossierId, string DossierNom, string CabinetNom, string ClientNom,
+    RunType Type, RunStatut Statut,
+    DateTimeOffset DebutUtc, DateTimeOffset? FinUtc,
+    int NbPieces, long VolumeOctets, string? Erreurs);
+
 public interface IMonitoringQueries
 {
     Task<IReadOnlyList<DossierEtat>> GetEtatsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<ErreurRecente>> GetErreursRecentesAsync(int max = 50, CancellationToken ct = default);
+    Task<IReadOnlyList<ActiviteRecente>> GetActiviteRecenteAsync(int max = 50, CancellationToken ct = default);
 }

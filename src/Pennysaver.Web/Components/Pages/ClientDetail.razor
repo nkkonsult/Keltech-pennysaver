@@ -7,7 +7,7 @@
 
 <PageTitle>Client — Keltech PennySaver</PageTitle>
 
-<p><a href="config">← Retour à la configuration</a></p>
+<p class="ps-note-discrete mb-2"><a href="config">← Configuration</a></p>
 
 @if (_erreur is not null)
 {
@@ -16,30 +16,35 @@
 
 @if (!_charge)
 {
-    <p><em>Chargement…</em></p>
+    <p class="ps-note-discrete"><em>Chargement…</em></p>
 }
 else if (_client is null)
 {
-    <h1>Client introuvable</h1>
-    <p class="text-muted">Ce client n'existe pas (ou plus). <a href="config">Retour à la liste</a>.</p>
+    <div class="ps-vide">
+        <div class="ps-vide-titre">Client introuvable</div>
+        Ce client n'existe pas (ou plus). <a href="config">Retour à la configuration</a>.
+    </div>
 }
 else
 {
-    <div class="d-flex align-items-center gap-3">
-        <h1 class="mb-0">@_client.Nom</h1>
-        @if (_client.Actif)
-        {
-            <span class="badge bg-success">Actif</span>
-        }
-        else
-        {
-            <span class="badge bg-secondary">Inactif</span>
-        }
-        <button class="btn btn-primary ms-auto" @onclick="ToutSauvegarderAsync"
-                disabled="@(!_cabinets.Any(c => c.Dossiers.Any(d => d.Actif)))">
-            Tout sauvegarder
-        </button>
-    </div>
+    <header class="ps-entete">
+        <div class="ps-sur-titre">Client</div>
+        <div class="ps-entete-ligne">
+            <h1 class="ps-titre">@_client.Nom</h1>
+            @if (_client.Actif)
+            {
+                <span class="etat etat-ok">Actif</span>
+            }
+            else
+            {
+                <span class="etat etat-neutre">Inactif</span>
+            }
+            <button class="btn btn-visa ms-auto" @onclick="ToutSauvegarderAsync"
+                    disabled="@(!_cabinets.Any(c => c.Dossiers.Any(d => d.Actif)))">
+                Tout sauvegarder
+            </button>
+        </div>
+    </header>
 
     @if (_jobMessage is not null)
     {
@@ -47,37 +52,42 @@ else
     }
 
     @* ------------------------------ Cabinets ------------------------------ *@
-    <h2 class="h4 mt-4">Cabinets</h2>
+    <div class="ps-section-titre">Cabinets</div>
 
     @if (_cabinets.Count == 0)
     {
-        <p class="text-muted">Aucun cabinet pour ce client. Ajoutez-en un ci-dessous.</p>
+        <p class="ps-note-discrete">Aucun cabinet pour ce client. Ajoutez-en un ci-dessous.</p>
     }
 
     @foreach (var cab in _cabinets)
     {
         var ui = Ui(cab.Id);
-        <div class="card mt-3">
-            <div class="card-header d-flex align-items-center flex-wrap gap-2">
-                <strong>@cab.Nom</strong>
-                <span class="small @(cab.TokenChiffre.Length > 0 ? "text-success" : "text-danger")">
-                    @(cab.TokenChiffre.Length > 0 ? "token défini ✓" : "token manquant ✗")
-                </span>
+        <div class="ps-carte">
+            <div class="ps-carte-tete">
+                <h2 class="ps-carte-titre">@cab.Nom</h2>
+                @if (cab.TokenChiffre.Length > 0)
+                {
+                    <span class="etat etat-ok">Token défini</span>
+                }
+                else
+                {
+                    <span class="etat etat-ko">Token manquant</span>
+                }
                 <span class="ms-auto"></span>
-                <button class="btn btn-outline-primary btn-sm" @onclick="() => TesterTokenAsync(cab)" disabled="@ui.TestEnCours">
+                <button class="btn btn-contour" @onclick="() => TesterTokenAsync(cab)" disabled="@ui.TestEnCours">
                     @(ui.TestEnCours ? "Test en cours…" : "Tester")
                 </button>
                 @if (!ui.RemplacerToken)
                 {
-                    <button class="btn btn-outline-secondary btn-sm" @onclick="() => { ui.RemplacerToken = true; ui.MessageToken = null; }">
+                    <button class="btn btn-contour" @onclick="() => { ui.RemplacerToken = true; ui.MessageToken = null; }">
                         Remplacer le token
                     </button>
                 }
             </div>
-            <div class="card-body">
+            <div class="ps-carte-corps">
                 @if (ui.TestResultat is not null)
                 {
-                    <p class="small @(ui.TestOk == true ? "text-success" : "text-danger")">@ui.TestResultat</p>
+                    <p class="@(ui.TestOk == true ? "ps-note-ok" : "ps-note-ko")">@ui.TestResultat</p>
                 }
 
                 @if (ui.RemplacerToken)
@@ -88,33 +98,33 @@ else
                                    autocomplete="new-password" @bind="ui.NouveauToken" @bind:event="oninput" />
                         </div>
                         <div class="col-auto">
-                            <button class="btn btn-primary btn-sm" disabled="@string.IsNullOrWhiteSpace(ui.NouveauToken)"
+                            <button class="btn btn-visa" disabled="@string.IsNullOrWhiteSpace(ui.NouveauToken)"
                                     @onclick="() => RemplacerTokenAsync(cab.Id)">Enregistrer</button>
-                            <button class="btn btn-outline-secondary btn-sm ms-1"
+                            <button class="btn btn-contour ms-1"
                                     @onclick="() => { ui.RemplacerToken = false; ui.NouveauToken = string.Empty; }">Annuler</button>
                         </div>
                     </div>
                 }
                 @if (ui.MessageToken is not null)
                 {
-                    <p class="small text-danger">@ui.MessageToken</p>
+                    <p class="ps-note-ko">@ui.MessageToken</p>
                 }
 
-                <h3 class="h6">Dossiers suivis</h3>
+                <div class="ps-section-titre mt-0">Dossiers suivis</div>
                 @if (cab.Dossiers.Count == 0)
                 {
-                    <p class="text-muted small">Aucun dossier suivi pour ce cabinet.</p>
+                    <p class="ps-note-discrete">Aucun dossier suivi pour ce cabinet.</p>
                 }
                 else
                 {
                     <div class="table-responsive">
-                        <table class="table table-sm align-middle">
+                        <table class="ps-table">
                             <thead>
                                 <tr>
                                     <th>Nom</th>
                                     <th>Id PennyLane</th>
                                     <th>Actif</th>
-                                    <th>Backfill terminé</th>
+                                    <th>Backfill</th>
                                     <th>Actions</th>
                                 </tr>
                             </thead>
@@ -124,12 +134,30 @@ else
                                     <tr>
                                         <td>@d.Nom</td>
                                         <td><code>@d.PlCompanyId</code></td>
-                                        <td>@(d.Actif ? "oui" : "non")</td>
-                                        <td>@(d.BackfillTermine ? "oui ✓" : "non")</td>
                                         <td>
-                                            <button class="btn btn-outline-primary btn-sm"
+                                            @if (d.Actif)
+                                            {
+                                                <span class="etat etat-ok">Actif</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="etat etat-neutre">Inactif</span>
+                                            }
+                                        </td>
+                                        <td>
+                                            @if (d.BackfillTermine)
+                                            {
+                                                <span class="etat etat-ok">Terminé</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="etat etat-neutre">À faire</span>
+                                            }
+                                        </td>
+                                        <td>
+                                            <button class="btn btn-contour"
                                                     @onclick="() => EnfilerJobAsync(d, BackupJobType.Backfill)">Backfill</button>
-                                            <button class="btn btn-outline-secondary btn-sm ms-1"
+                                            <button class="btn btn-contour ms-1"
                                                     @onclick="() => EnfilerJobAsync(d, BackupJobType.Diff)">Diff</button>
                                         </td>
                                     </tr>
@@ -139,7 +167,7 @@ else
                     </div>
                 }
 
-                <h3 class="h6 mt-3">Ajouter un dossier manuellement</h3>
+                <div class="ps-section-titre">Ajouter un dossier manuellement</div>
                 <div class="row g-2 align-items-center" style="max-width: 36rem;">
                     <div class="col-4">
                         <input class="form-control form-control-sm" placeholder="Id PennyLane (ex. 100195)"
@@ -150,37 +178,54 @@ else
                                @bind="ui.AjoutNom" @bind:event="oninput" />
                     </div>
                     <div class="col-auto">
-                        <button class="btn btn-primary btn-sm"
+                        <button class="btn btn-visa"
                                 disabled="@(string.IsNullOrWhiteSpace(ui.AjoutPlId) || string.IsNullOrWhiteSpace(ui.AjoutNom))"
                                 @onclick="() => AjouterDossierAsync(cab.Id)">Ajouter</button>
                     </div>
                 </div>
                 @if (ui.MessageDossier is not null)
                 {
-                    <p class="small text-danger mt-1">@ui.MessageDossier</p>
+                    <p class="ps-note-ko mt-1">@ui.MessageDossier</p>
                 }
 
-                <h3 class="h6 mt-3">Importer depuis PennyLane</h3>
-                <p class="text-muted small mb-2">
+                <div class="ps-section-titre">Importer depuis PennyLane</div>
+                <p class="ps-note-discrete mb-2">
                     Import limité à la première page (50 dossiers au maximum) en V1.
                 </p>
-                <button class="btn btn-outline-primary btn-sm" @onclick="() => ChargerImportAsync(cab)" disabled="@ui.ImportEnCours">
+                <button class="btn btn-contour" @onclick="() => ChargerImportAsync(cab)" disabled="@ui.ImportEnCours">
                     @(ui.ImportEnCours ? "Interrogation de PennyLane…" : "Importer depuis PennyLane")
                 </button>
                 @if (ui.ImportErreur is not null)
                 {
-                    <p class="small text-danger mt-1">@ui.ImportErreur</p>
+                    <p class="ps-note-ko mt-1">@ui.ImportErreur</p>
                 }
                 @if (ui.ImportChoix is not null)
                 {
                     @if (ui.ImportChoix.Count == 0)
                     {
-                        <p class="text-muted small mt-2">Aucun nouveau dossier à importer (tous déjà suivis, ou aucun visible).</p>
+                        <p class="ps-note-discrete mt-2">Aucun nouveau dossier à importer (tous déjà suivis, ou aucun visible).</p>
                     }
                     else
                     {
+                        var filtres = ImportFiltres(ui);
+                        <div class="d-flex align-items-center flex-wrap gap-2 mt-2" style="max-width: 36rem;">
+                            <div class="ps-recherche flex-grow-1">
+                                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+                                <input class="form-control form-control-sm" placeholder="Filtrer par nom ou identifiant…"
+                                       @bind="ui.ImportFiltre" @bind:event="oninput" />
+                            </div>
+                            <button class="btn btn-contour" @onclick="() => CocherFiltres(ui, true)">Tout sélectionner</button>
+                            <button class="btn btn-contour" @onclick="() => CocherFiltres(ui, false)">Tout désélectionner</button>
+                            <span class="ps-note-discrete">
+                                @ui.ImportChoix.Count(c => c.Coche) sélectionnés sur @ui.ImportChoix.Count
+                            </span>
+                        </div>
                         <div class="mt-2 border rounded p-2" style="max-height: 18rem; overflow-y: auto; max-width: 36rem;">
-                            @foreach (var choix in ui.ImportChoix)
+                            @if (filtres.Count == 0)
+                            {
+                                <p class="ps-note-discrete mb-0">Aucun dossier ne correspond au filtre.</p>
+                            }
+                            @foreach (var choix in filtres)
                             {
                                 <div class="form-check">
                                     <input class="form-check-input" type="checkbox" id="imp-@cab.Id-@choix.PlCompanyId" @bind="choix.Coche" />
@@ -190,7 +235,7 @@ else
                                 </div>
                             }
                         </div>
-                        <button class="btn btn-primary btn-sm mt-2"
+                        <button class="btn btn-visa mt-2"
                                 disabled="@(!ui.ImportChoix.Any(c => c.Coche))"
                                 @onclick="() => ImporterSelectionAsync(cab.Id)">
                             Ajouter la sélection (@ui.ImportChoix.Count(c => c.Coche))
@@ -201,111 +246,128 @@ else
         </div>
     }
 
-    <h3 class="h6 mt-3">Ajouter un cabinet</h3>
-    <div class="row g-2 align-items-center" style="max-width: 44rem;">
-        <div class="col">
-            <input class="form-control" placeholder="Nom du cabinet" @bind="_nouveauCabinetNom" @bind:event="oninput" />
+    <div class="ps-carte">
+        <div class="ps-carte-tete">
+            <h2 class="ps-carte-titre">Ajouter un cabinet</h2>
         </div>
-        <div class="col">
-            <input type="password" class="form-control" placeholder="Token PennyLane du cabinet"
-                   autocomplete="new-password" @bind="_nouveauCabinetToken" @bind:event="oninput" />
-        </div>
-        <div class="col-auto">
-            <button class="btn btn-primary"
-                    disabled="@(string.IsNullOrWhiteSpace(_nouveauCabinetNom) || string.IsNullOrWhiteSpace(_nouveauCabinetToken))"
-                    @onclick="AjouterCabinetAsync">Ajouter</button>
+        <div class="ps-carte-corps">
+            <div class="row g-2 align-items-center" style="max-width: 44rem;">
+                <div class="col">
+                    <input class="form-control" placeholder="Nom du cabinet" @bind="_nouveauCabinetNom" @bind:event="oninput" />
+                </div>
+                <div class="col">
+                    <input type="password" class="form-control" placeholder="Token PennyLane du cabinet"
+                           autocomplete="new-password" @bind="_nouveauCabinetToken" @bind:event="oninput" />
+                </div>
+                <div class="col-auto">
+                    <button class="btn btn-visa"
+                            disabled="@(string.IsNullOrWhiteSpace(_nouveauCabinetNom) || string.IsNullOrWhiteSpace(_nouveauCabinetToken))"
+                            @onclick="AjouterCabinetAsync">Ajouter</button>
+                </div>
+            </div>
+            @if (_messageCabinet is not null)
+            {
+                <p class="ps-note-ko mt-1 mb-0">@_messageCabinet</p>
+            }
         </div>
     </div>
-    @if (_messageCabinet is not null)
-    {
-        <p class="small text-danger mt-1">@_messageCabinet</p>
-    }
 
     @* ------------------------------ Options de sauvegarde ------------------------------ *@
-    <h2 class="h4 mt-5">Options de sauvegarde</h2>
-    <p class="text-muted small">Ces options s'appliquent à tous les dossiers du client. Enregistrement immédiat.</p>
-
-    <div style="max-width: 44rem;">
-        <div class="form-check">
-            <input class="form-check-input" type="checkbox" id="opt-ged"
-                   @bind="_optGed" @bind:after="SauvegarderOptionsAsync" disabled="@_optionsEnCours" />
-            <label class="form-check-label" for="opt-ged">Sauvegarder la GED (fichiers déposés dans PennyLane)</label>
-            <div class="form-text">Désactivable si la volumétrie GED du client est trop importante.</div>
+    <div class="ps-carte mt-4">
+        <div class="ps-carte-tete">
+            <h2 class="ps-carte-titre">Options de sauvegarde</h2>
+            <span class="ps-note-discrete">S'appliquent à tous les dossiers du client — enregistrement immédiat</span>
         </div>
-        <div class="form-check mt-2">
-            <input class="form-check-input" type="checkbox" id="opt-grand-livre"
-                   @bind="_optGrandLivre" @bind:after="SauvegarderOptionsAsync" disabled="@_optionsEnCours" />
-            <label class="form-check-label" for="opt-grand-livre">Sauvegarder le grand livre analytique (xlsx par exercice)</label>
-            <div class="form-text">Complément du FEC, export natif PennyLane.</div>
+        <div class="ps-carte-corps" style="max-width: 44rem;">
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="opt-ged"
+                       @bind="_optGed" @bind:after="SauvegarderOptionsAsync" disabled="@_optionsEnCours" />
+                <label class="form-check-label" for="opt-ged">Sauvegarder la GED (fichiers déposés dans PennyLane)</label>
+                <div class="form-text">Désactivable si la volumétrie GED du client est trop importante.</div>
+            </div>
+            <div class="form-check mt-2">
+                <input class="form-check-input" type="checkbox" id="opt-grand-livre"
+                       @bind="_optGrandLivre" @bind:after="SauvegarderOptionsAsync" disabled="@_optionsEnCours" />
+                <label class="form-check-label" for="opt-grand-livre">Sauvegarder le grand livre analytique (xlsx par exercice)</label>
+                <div class="form-text">Complément du FEC, export natif PennyLane.</div>
+            </div>
+            @if (_optionsMessage is not null)
+            {
+                <p class="mt-2 mb-0 @(_optionsMessageOk ? "ps-note-ok" : "ps-note-ko")">@_optionsMessage</p>
+            }
         </div>
-        @if (_optionsMessage is not null)
-        {
-            <p class="small mt-2 @(_optionsMessageOk ? "text-success" : "text-danger")">@_optionsMessage</p>
-        }
     </div>
 
     @* ------------------------------ S3 ------------------------------ *@
-    <h2 class="h4 mt-5">Stockage S3 (immuable)</h2>
-    <p class="text-muted small">
-        Un espace S3 par client. Les credentials sont chiffrés au repos et ne sont jamais réaffichés.
-        @if (_s3 is not null)
-        {
-            <span class="text-success">Access key et secret configurés ✓ (laissez les champs vides pour les conserver).</span>
-        }
-    </p>
+    <div class="ps-carte mt-4">
+        <div class="ps-carte-tete">
+            <h2 class="ps-carte-titre">Stockage S3 immuable</h2>
+            @if (_s3 is not null)
+            {
+                <span class="etat etat-ok">Credentials configurés</span>
+            }
+        </div>
+        <div class="ps-carte-corps" style="max-width: 36rem;">
+            <p class="ps-note-discrete">
+                Un espace S3 par client. Les credentials sont chiffrés au repos et ne sont jamais réaffichés.
+                @if (_s3 is not null)
+                {
+                    <span class="ps-note-ok">Access key et secret configurés ✓ (laissez les champs vides pour les conserver).</span>
+                }
+            </p>
 
-    <div style="max-width: 36rem;">
-        <div class="mb-2">
-            <label class="form-label mb-0 small">Endpoint</label>
-            <input class="form-control" placeholder="https://s3.exemple.fr ou http://localhost:9000" @bind="_s3Endpoint" />
-        </div>
-        <div class="row g-2">
-            <div class="col">
-                <label class="form-label mb-0 small">Région</label>
-                <input class="form-control" placeholder="ex. us-east-1" @bind="_s3Region" />
+            <div class="mb-2">
+                <label class="form-label mb-0 small">Endpoint</label>
+                <input class="form-control" placeholder="https://s3.exemple.fr ou http://localhost:9000" @bind="_s3Endpoint" />
             </div>
-            <div class="col">
-                <label class="form-label mb-0 small">Bucket</label>
-                <input class="form-control" placeholder="nom-du-bucket" @bind="_s3Bucket" />
-            </div>
-        </div>
-        <div class="row g-2 mt-1">
-            <div class="col">
-                <label class="form-label mb-0 small">Access key @(_s3 is not null ? "(configurée ✓)" : "")</label>
-                <input type="password" class="form-control" autocomplete="new-password"
-                       placeholder="@(_s3 is not null ? "inchangée si vide" : "access key")" @bind="_s3AccessKey" />
-            </div>
-            <div class="col">
-                <label class="form-label mb-0 small">Secret @(_s3 is not null ? "(configuré ✓)" : "")</label>
-                <input type="password" class="form-control" autocomplete="new-password"
-                       placeholder="@(_s3 is not null ? "inchangé si vide" : "secret key")" @bind="_s3Secret" />
-            </div>
-        </div>
-        <div class="row g-2 mt-1 align-items-center">
-            <div class="col-auto form-check ms-2 mt-3">
-                <input class="form-check-input" type="checkbox" id="s3pathstyle" @bind="_s3PathStyle" />
-                <label class="form-check-label" for="s3pathstyle">Path style (recommandé pour MinIO)</label>
-            </div>
-            <div class="col">
-                <label class="form-label mb-0 small">Rétention Object Lock (jours, optionnel)</label>
-                <input class="form-control" placeholder="ex. 365 — vide = pas de rétention par défaut" @bind="_s3RetentionJours" />
-                <div class="form-text">
-                    ⚠ Champ vide = versioning seul : les objets restent supprimables (pas de protection Object Lock).
-                    Recommandé : définir une rétention en jours pour verrouiller les sauvegardes en mode COMPLIANCE
-                    (aucune suppression possible avant l'échéance).
+            <div class="row g-2">
+                <div class="col">
+                    <label class="form-label mb-0 small">Région</label>
+                    <input class="form-control" placeholder="ex. us-east-1" @bind="_s3Region" />
+                </div>
+                <div class="col">
+                    <label class="form-label mb-0 small">Bucket</label>
+                    <input class="form-control" placeholder="nom-du-bucket" @bind="_s3Bucket" />
                 </div>
             </div>
+            <div class="row g-2 mt-1">
+                <div class="col">
+                    <label class="form-label mb-0 small">Access key @(_s3 is not null ? "(configurée ✓)" : "")</label>
+                    <input type="password" class="form-control" autocomplete="new-password"
+                           placeholder="@(_s3 is not null ? "inchangée si vide" : "access key")" @bind="_s3AccessKey" />
+                </div>
+                <div class="col">
+                    <label class="form-label mb-0 small">Secret @(_s3 is not null ? "(configuré ✓)" : "")</label>
+                    <input type="password" class="form-control" autocomplete="new-password"
+                           placeholder="@(_s3 is not null ? "inchangé si vide" : "secret key")" @bind="_s3Secret" />
+                </div>
+            </div>
+            <div class="row g-2 mt-1 align-items-center">
+                <div class="col-auto form-check ms-2 mt-3">
+                    <input class="form-check-input" type="checkbox" id="s3pathstyle" @bind="_s3PathStyle" />
+                    <label class="form-check-label" for="s3pathstyle">Path style (recommandé pour MinIO)</label>
+                </div>
+                <div class="col">
+                    <label class="form-label mb-0 small">Rétention Object Lock (jours, optionnel)</label>
+                    <input class="form-control" placeholder="ex. 365 — vide = pas de rétention par défaut" @bind="_s3RetentionJours" />
+                    <div class="form-text">
+                        ⚠ Champ vide = versioning seul : les objets restent supprimables (pas de protection Object Lock).
+                        Recommandé : définir une rétention en jours pour verrouiller les sauvegardes en mode COMPLIANCE
+                        (aucune suppression possible avant l'échéance).
+                    </div>
+                </div>
+            </div>
+            <div class="mt-3">
+                <button class="btn btn-visa" @onclick="SauvegarderS3Async">Enregistrer</button>
+                <button class="btn btn-contour ms-2" @onclick="TesterS3Async" disabled="@_s3TestEnCours">
+                    @(_s3TestEnCours ? "Test en cours…" : "Tester la connexion")
+                </button>
+            </div>
+            @if (_s3Message is not null)
+            {
+                <p class="mt-2 mb-0 @(_s3MessageOk ? "ps-note-ok" : "ps-note-ko")">@_s3Message</p>
+            }
         </div>
-        <div class="mt-3">
-            <button class="btn btn-primary" @onclick="SauvegarderS3Async">Enregistrer</button>
-            <button class="btn btn-outline-primary ms-2" @onclick="TesterS3Async" disabled="@_s3TestEnCours">
-                @(_s3TestEnCours ? "Test en cours…" : "Tester la connexion")
-            </button>
-        </div>
-        @if (_s3Message is not null)
-        {
-            <p class="small mt-2 @(_s3MessageOk ? "text-success" : "text-danger")">@_s3Message</p>
-        }
     </div>
 }
 
@@ -360,6 +422,7 @@ else
         public bool ImportEnCours;
         public string? ImportErreur;
         public List<ImportChoixItem>? ImportChoix;
+        public string ImportFiltre = "";
     }
 
     private sealed class ImportChoixItem
@@ -377,6 +440,35 @@ else
             _ui[cabinetId] = ui;
         }
         return ui;
+    }
+
+    /// <summary>Sous-ensemble de la liste d'import qui correspond au filtre texte (nom OU identifiant
+    /// PennyLane, insensible à la casse). Le filtre n'est qu'une VUE : il ne touche jamais aux cases cochées.</summary>
+    private static List<ImportChoixItem> ImportFiltres(CabinetUi ui)
+    {
+        if (ui.ImportChoix is null)
+        {
+            return [];
+        }
+        var filtre = ui.ImportFiltre.Trim();
+        if (filtre.Length == 0)
+        {
+            return ui.ImportChoix;
+        }
+        return ui.ImportChoix
+            .Where(c => c.Nom.Contains(filtre, StringComparison.OrdinalIgnoreCase)
+                        || c.PlCompanyId.ToString().Contains(filtre, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
+    /// <summary>Coche ou décoche UNIQUEMENT le sous-ensemble filtré courant ; les éléments hors filtre
+    /// gardent leur état (la sélection cumulée peut donc dépasser ce qui est affiché).</summary>
+    private static void CocherFiltres(CabinetUi ui, bool coche)
+    {
+        foreach (var choix in ImportFiltres(ui))
+        {
+            choix.Coche = coche;
+        }
     }
 
     /// <summary>Id du client actuellement affiché. Blazor RÉUTILISE la même instance de composant
@@ -628,6 +720,7 @@ else
         ui.ImportEnCours = true;
         ui.ImportErreur = null;
         ui.ImportChoix = null;
+        ui.ImportFiltre = "";
         try
         {
             if (cab.TokenChiffre.Length == 0)
@@ -686,6 +779,7 @@ else
             await db.SaveChangesAsync();
             ui.ImportChoix = null;
             ui.ImportErreur = null;
+            ui.ImportFiltre = "";
             _jobMessage = null;
             await ChargerAsync();
             Ui(cabinetId).MessageDossier = $"{ajoutes} dossier(s) importé(s).";

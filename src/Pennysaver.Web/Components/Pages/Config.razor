@@ -4,120 +4,123 @@
 
 <PageTitle>Configuration — Keltech PennySaver</PageTitle>
 
-<h1>Configuration</h1>
+<header class="ps-entete">
+    <div class="ps-sur-titre">Paramétrage</div>
+    <h1 class="ps-titre">Configuration</h1>
+</header>
 
 @if (_erreur is not null)
 {
     <div class="alert alert-danger" role="alert">@_erreur</div>
 }
 
-<h2 class="h4 mt-4">Clients</h2>
-
 @if (_clients is null)
 {
-    <p><em>Chargement…</em></p>
+    <p class="ps-note-discrete"><em>Chargement…</em></p>
 }
 else if (_clients.Count == 0)
 {
-    <p class="text-muted">Aucun client pour le moment. Ajoutez-en un ci-dessous.</p>
+    <div class="ps-vide">
+        <div class="ps-vide-titre">Aucun client pour le moment</div>
+        Ajoutez-en un ci-dessous.
+    </div>
 }
 else
 {
-    <div class="table-responsive">
-        <table class="table table-hover align-middle">
-            <thead>
-                <tr>
-                    <th>Nom</th>
-                    <th>Actif</th>
-                    <th class="text-end">Cabinets</th>
-                    <th class="text-end">Dossiers</th>
-                    <th class="text-center">GED</th>
-                    <th>S3</th>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody>
-                @foreach (var c in _clients)
-                {
-                    <tr>
-                        <td><a href="config/client/@c.Id">@c.Nom</a></td>
-                        <td>
-                            @if (c.Actif)
-                            {
-                                <span class="badge bg-success">Actif</span>
-                            }
-                            else
-                            {
-                                <span class="badge bg-secondary">Inactif</span>
-                            }
-                        </td>
-                        <td class="text-end">@c.NbCabinets</td>
-                        <td class="text-end">@c.NbDossiers</td>
-                        <td class="text-center">
-                            @if (c.Ged)
-                            {
-                                <span class="text-success" title="GED sauvegardée">✓</span>
-                            }
-                            else
-                            {
-                                <span class="text-muted" title="GED non sauvegardée">—</span>
-                            }
-                        </td>
-                        <td>
-                            @if (c.S3Configure)
-                            {
-                                <span class="text-success">configuré ✓</span>
-                            }
-                            else
-                            {
-                                <span class="text-danger">non configuré ✗</span>
-                            }
-                        </td>
-                        <td class="text-end">
-                            <a class="btn btn-outline-primary btn-sm" href="config/client/@c.Id">Détails</a>
-                            @if (_confirmationSuppression == c.Id)
-                            {
-                                <button class="btn btn-danger btn-sm ms-1" @onclick="() => SupprimerClientAsync(c.Id)">
-                                    Confirmer la suppression
-                                </button>
-                                <button class="btn btn-outline-secondary btn-sm ms-1" @onclick="AnnulerSuppression">Annuler</button>
-                            }
-                            else
-                            {
-                                <button class="btn btn-outline-danger btn-sm ms-1" @onclick="() => DemanderSuppression(c.Id)">
-                                    Supprimer
-                                </button>
-                            }
-                        </td>
-                    </tr>
-                }
-            </tbody>
-        </table>
+    <div class="grille-clients">
+        @foreach (var c in _clients)
+        {
+            <div class="ps-carte">
+                <div class="ps-carte-tete">
+                    <a class="ps-carte-titre carte-client-lien" href="config/client/@c.Id">@c.Nom</a>
+                    @if (c.Actif)
+                    {
+                        <span class="etat etat-ok ms-auto">Actif</span>
+                    }
+                    else
+                    {
+                        <span class="etat etat-neutre ms-auto">Inactif</span>
+                    }
+                </div>
+                <div class="ps-carte-corps">
+                    <div class="compteurs">
+                        <div class="compteur">
+                            <div class="compteur-valeur mono">@c.NbCabinets</div>
+                            <div class="compteur-libelle">@(c.NbCabinets > 1 ? "cabinets" : "cabinet")</div>
+                        </div>
+                        <div class="compteur">
+                            <div class="compteur-valeur mono">@c.NbDossiers</div>
+                            <div class="compteur-libelle">@(c.NbDossiers > 1 ? "dossiers" : "dossier")</div>
+                        </div>
+                    </div>
+
+                    @if (c.Ged)
+                    {
+                        <div class="ps-note-ok">GED sauvegardée ✓</div>
+                    }
+                    else
+                    {
+                        <div class="ps-note-discrete">GED désactivée</div>
+                    }
+                    @if (c.S3Configure)
+                    {
+                        <div class="ps-note-ok">S3 configuré ✓</div>
+                    }
+                    else
+                    {
+                        <div class="ps-note-ko">S3 non configuré ✗</div>
+                    }
+
+                    <div class="carte-pied d-flex flex-wrap gap-2">
+                        <a class="btn btn-contour" href="config/client/@c.Id">Détails</a>
+                        @if (_confirmationSuppression == c.Id)
+                        {
+                            <button class="btn btn-danger-plein" @onclick="() => SupprimerClientAsync(c.Id)">
+                                Confirmer la suppression
+                            </button>
+                            <button class="btn btn-contour" @onclick="AnnulerSuppression">Annuler</button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-contour-danger ms-auto" @onclick="() => DemanderSuppression(c.Id)">
+                                Supprimer
+                            </button>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
     </div>
     @if (_confirmationSuppression is not null)
     {
-        <p class="text-danger small">
+        <p class="ps-note-ko mt-2">
             Attention : la suppression retire le client, ses cabinets, dossiers et index de pièces de la base locale.
             Les données déjà sauvegardées dans S3 ne sont pas touchées.
         </p>
     }
 }
 
-<h2 class="h5 mt-4">Ajouter un client</h2>
-<div class="row g-2 align-items-center" style="max-width: 30rem;">
-    <div class="col">
-        <input class="form-control" placeholder="Nom du client (ex. AVEIA)" @bind="_nouveauNom" @bind:event="oninput" />
+<div class="ps-carte carte-ajout mt-4">
+    <div class="ps-carte-tete">
+        <h2 class="ps-carte-titre">Ajouter un client</h2>
     </div>
-    <div class="col-auto">
-        <button class="btn btn-primary" disabled="@string.IsNullOrWhiteSpace(_nouveauNom)" @onclick="AjouterClientAsync">
-            Ajouter
-        </button>
+    <div class="ps-carte-corps">
+        <div class="row g-2 align-items-center" style="max-width: 30rem;">
+            <div class="col">
+                <input class="form-control" placeholder="Nom du client (ex. AVEIA)" @bind="_nouveauNom" @bind:event="oninput" />
+            </div>
+            <div class="col-auto">
+                <button class="btn btn-visa" disabled="@string.IsNullOrWhiteSpace(_nouveauNom)" @onclick="AjouterClientAsync">
+                    Ajouter
+                </button>
+            </div>
+        </div>
+        @if (_messageAjout is not null)
+        {
+            <p class="ps-note-ko mt-1 mb-0">@_messageAjout</p>
+        }
     </div>
 </div>
-@if (_messageAjout is not null)
-{
-    <p class="text-danger small mt-1">@_messageAjout</p>
-}
 
 @code {
     private sealed record ClientRow(Guid Id, string Nom, bool Actif, int NbCabinets, int NbDossiers, bool Ged, bool S3Configure);

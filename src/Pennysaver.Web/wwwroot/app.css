@@ -1,40 +1,580 @@
+/* ============================================================================
+   Keltech PennySaver — système de design « Registre »
+   Direction : l'encre verte de l'expert-comptable. Papier froid, encre bleu
+   nuit, accent vert visa (la couleur du réviseur comptable). Chiffres et
+   identifiants en monospace tabulaire, titres en serif.
+   Bootstrap reste chargé (grille, reboot) : tout ce qui est visible ici
+   passe par les classes ps-* / composants ci-dessous.
+   ========================================================================== */
+
+:root {
+    /* Encres */
+    --encre: #1c2b3a;
+    --encre-2: #4a5b6e;
+    --encre-3: #8494a5;
+    /* Papiers */
+    --papier: #f6f8f9;
+    --surface: #ffffff;
+    --surface-2: #fbfcfd;
+    --ligne: #e1e7ec;
+    --ligne-forte: #c9d3dc;
+    /* Visa (accent, OK, actions principales) */
+    --visa: #177245;
+    --visa-fonce: #10592f;
+    --visa-pale: #e6f2ea;
+    --visa-bord: #bcd9c6;
+    /* Tampons d'état */
+    --rouge: #b3261e;
+    --rouge-pale: #faecea;
+    --rouge-bord: #e6c4c1;
+    --ocre: #a05a00;
+    --ocre-pale: #fdf3e2;
+    --ocre-bord: #ecd3ab;
+    --bleu-run: #33608f;
+    --bleu-pale: #e9f0f8;
+    --bleu-bord: #c2d4e8;
+    /* Typo */
+    --fonte: "Segoe UI", system-ui, -apple-system, sans-serif;
+    --fonte-display: Georgia, "Iowan Old Style", "Times New Roman", serif;
+    --fonte-mono: "Cascadia Mono", Consolas, "SF Mono", ui-monospace, monospace;
+    /* Divers */
+    --rayon: 8px;
+    --rayon-sm: 5px;
+    --ombre: 0 1px 2px rgba(28, 43, 58, .06), 0 2px 8px rgba(28, 43, 58, .04);
+}
+
 html, body {
-    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    font-family: var(--fonte);
+    background: var(--papier);
+    color: var(--encre);
 }
 
-a, .btn-link {
-    color: #006bb7;
+h1, h2, h3 { color: var(--encre); }
+
+a, .btn-link { color: var(--visa); text-decoration-color: var(--visa-bord); }
+a:hover, .btn-link:hover { color: var(--visa-fonce); }
+
+code {
+    font-family: var(--fonte-mono);
+    font-size: .85em;
+    color: var(--encre-2);
+    background: var(--surface-2);
+    border: 1px solid var(--ligne);
+    border-radius: 3px;
+    padding: 0 .3em;
 }
 
-.btn-primary {
+/* ---------------------------------------------------------------- entête de page */
+
+.ps-entete { margin-bottom: 1.25rem; }
+
+.ps-sur-titre {
+    font-size: .72rem;
+    font-weight: 600;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--visa);
+    margin-bottom: .15rem;
+}
+
+.ps-titre {
+    font-family: var(--fonte-display);
+    font-size: 1.9rem;
+    font-weight: 400;
+    letter-spacing: -.01em;
+    margin: 0;
+}
+
+.ps-entete-ligne {
+    display: flex;
+    align-items: baseline;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.ps-maj {
+    margin-left: auto;
+    font-size: .8rem;
+    color: var(--encre-3);
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    white-space: nowrap;
+}
+
+.ps-maj .pouls {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--visa);
+    animation: ps-pouls 2.4s ease-in-out infinite;
+}
+
+@keyframes ps-pouls {
+    0%, 100% { opacity: 1; }
+    50% { opacity: .25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ps-maj .pouls { animation: none; }
+}
+
+/* ---------------------------------------------------------------- bandeau KPI */
+
+.kpi-bande {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+    gap: .6rem;
+    margin-bottom: 1.25rem;
+}
+
+.kpi {
+    background: var(--surface);
+    border: 1px solid var(--ligne);
+    border-radius: var(--rayon);
+    box-shadow: var(--ombre);
+    padding: .7rem .9rem .6rem;
+    border-top: 3px solid var(--ligne-forte);
+}
+
+.kpi .kpi-valeur {
+    font-family: var(--fonte-mono);
+    font-size: 1.55rem;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+    color: var(--encre);
+}
+
+.kpi .kpi-libelle {
+    font-size: .72rem;
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--encre-3);
+    margin-top: .1rem;
+}
+
+.kpi-ok { border-top-color: var(--visa); }
+.kpi-ok .kpi-valeur { color: var(--visa); }
+.kpi-ko { border-top-color: var(--rouge); }
+.kpi-ko .kpi-valeur { color: var(--rouge); }
+.kpi-vigilance { border-top-color: var(--ocre); }
+.kpi-vigilance .kpi-valeur { color: var(--ocre); }
+.kpi-run { border-top-color: var(--bleu-run); }
+.kpi-run .kpi-valeur { color: var(--bleu-run); }
+.kpi-eteinte { opacity: .55; }
+
+/* ---------------------------------------------------------------- onglets */
+
+.ps-onglets {
+    display: flex;
+    gap: .25rem;
+    border-bottom: 2px solid var(--ligne);
+    margin-bottom: 1rem;
+    flex-wrap: wrap;
+}
+
+.ps-onglet {
+    appearance: none;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -2px;
+    padding: .5rem .9rem;
+    font-size: .92rem;
+    font-weight: 600;
+    color: var(--encre-2);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    transition: color .12s ease;
+}
+
+.ps-onglet:hover { color: var(--encre); }
+
+.ps-onglet.actif {
+    color: var(--visa-fonce);
+    border-bottom-color: var(--visa);
+}
+
+.ps-onglet .compteur {
+    font-family: var(--fonte-mono);
+    font-size: .72rem;
+    line-height: 1;
+    padding: .22em .5em;
+    border-radius: 99px;
+    background: var(--ligne);
+    color: var(--encre-2);
+}
+
+.ps-onglet .compteur.alerte {
+    background: var(--rouge);
     color: #fff;
-    background-color: #1b6ec2;
-    border-color: #1861ac;
 }
 
-.btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-check-input:focus {
-  box-shadow: 0 0 0 0.1rem white, 0 0 0 0.25rem #258cfb;
+/* ---------------------------------------------------------------- accordéon cabinet */
+
+.client-bloc { margin-bottom: 1.4rem; }
+
+.client-nom {
+    font-family: var(--fonte-display);
+    font-size: 1.15rem;
+    font-weight: 400;
+    color: var(--encre);
+    margin: 0 0 .5rem;
+    padding-bottom: .3rem;
+    border-bottom: 1px solid var(--ligne-forte);
 }
 
-.content {
-    padding-top: 1.1rem;
+.cabinet {
+    background: var(--surface);
+    border: 1px solid var(--ligne);
+    border-radius: var(--rayon);
+    box-shadow: var(--ombre);
+    margin-bottom: .6rem;
+    overflow: hidden;
 }
 
-h1:focus {
+.cabinet-tete {
+    appearance: none;
+    border: none;
+    background: none;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    padding: .7rem .9rem;
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+}
+
+.cabinet-tete:hover { background: var(--surface-2); }
+
+.cabinet-tete .chevron {
+    flex: none;
+    width: .95rem;
+    color: var(--encre-3);
+    transition: transform .15s ease;
+}
+
+.cabinet.ouvert .chevron { transform: rotate(90deg); }
+
+@media (prefers-reduced-motion: reduce) {
+    .cabinet-tete .chevron { transition: none; }
+}
+
+.cabinet-tete .cabinet-nom { font-weight: 600; }
+
+.cabinet-tete .cabinet-meta {
+    font-size: .8rem;
+    color: var(--encre-3);
+    white-space: nowrap;
+}
+
+/* Bande de lettrage : un carré par dossier, l'état du cabinet d'un seul regard. */
+.lettrage {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    margin-left: auto;
+    max-width: 40%;
+    justify-content: flex-end;
+}
+
+.let {
+    width: 11px;
+    height: 11px;
+    border-radius: 2px;
+    background: var(--ligne-forte);
+}
+
+.let-ok { background: var(--visa); }
+.let-ko { background: var(--rouge); }
+.let-vigilance { background: var(--ocre); }
+.let-run { background: var(--bleu-run); }
+.let-jamais { background: var(--ligne-forte); }
+
+.cabinet-corps {
+    border-top: 1px solid var(--ligne);
+    padding: .25rem .9rem .75rem;
+}
+
+/* ---------------------------------------------------------------- badges d'état */
+
+.etat {
+    display: inline-flex;
+    align-items: center;
+    gap: .4em;
+    font-size: .74rem;
+    font-weight: 600;
+    letter-spacing: .02em;
+    padding: .18em .6em;
+    border-radius: 99px;
+    border: 1px solid;
+    white-space: nowrap;
+}
+
+.etat::before {
+    content: "";
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.etat-ok { color: var(--visa-fonce); background: var(--visa-pale); border-color: var(--visa-bord); }
+.etat-ko { color: var(--rouge); background: var(--rouge-pale); border-color: var(--rouge-bord); }
+.etat-vigilance { color: var(--ocre); background: var(--ocre-pale); border-color: var(--ocre-bord); }
+.etat-run { color: var(--bleu-run); background: var(--bleu-pale); border-color: var(--bleu-bord); }
+.etat-neutre { color: var(--encre-2); background: var(--surface-2); border-color: var(--ligne); }
+
+/* ---------------------------------------------------------------- tables registre */
+
+.ps-table { width: 100%; border-collapse: collapse; }
+
+.ps-table th {
+    font-size: .7rem;
+    font-weight: 600;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--encre-3);
+    text-align: left;
+    padding: .55rem .6rem .4rem;
+    border-bottom: 1px solid var(--ligne-forte);
+    white-space: nowrap;
+}
+
+.ps-table td {
+    padding: .5rem .6rem;
+    border-bottom: 1px solid var(--ligne);
+    vertical-align: middle;
+    font-size: .88rem;
+}
+
+.ps-table tbody tr:last-child td { border-bottom: none; }
+.ps-table tbody tr:hover td { background: var(--surface-2); }
+
+.ps-table .num {
+    font-family: var(--fonte-mono);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.ps-table .quand {
+    font-family: var(--fonte-mono);
+    font-size: .8rem;
+    color: var(--encre-2);
+    white-space: nowrap;
+}
+
+.ps-table .discret { color: var(--encre-3); }
+
+/* ---------------------------------------------------------------- cartes */
+
+.ps-carte {
+    background: var(--surface);
+    border: 1px solid var(--ligne);
+    border-radius: var(--rayon);
+    box-shadow: var(--ombre);
+    margin-bottom: 1rem;
+}
+
+.ps-carte-tete {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    flex-wrap: wrap;
+    padding: .7rem 1rem;
+    border-bottom: 1px solid var(--ligne);
+    background: var(--surface-2);
+    border-radius: var(--rayon) var(--rayon) 0 0;
+}
+
+.ps-carte-titre {
+    font-weight: 600;
+    font-size: .95rem;
+    margin: 0;
+}
+
+.ps-carte-corps { padding: 1rem; }
+
+.ps-section-titre {
+    font-size: .72rem;
+    font-weight: 600;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--encre-3);
+    margin: 1.4rem 0 .5rem;
+}
+
+/* ---------------------------------------------------------------- boutons */
+
+.btn-visa {
+    background: var(--visa);
+    border: 1px solid var(--visa-fonce);
+    color: #fff;
+    font-weight: 600;
+    font-size: .88rem;
+    padding: .42rem .95rem;
+    border-radius: var(--rayon-sm);
+    transition: background .12s ease;
+}
+
+.btn-visa:hover:not(:disabled) { background: var(--visa-fonce); color: #fff; }
+.btn-visa:disabled { opacity: .45; }
+
+.btn-contour {
+    background: var(--surface);
+    border: 1px solid var(--ligne-forte);
+    color: var(--encre-2);
+    font-weight: 600;
+    font-size: .82rem;
+    padding: .32rem .75rem;
+    border-radius: var(--rayon-sm);
+    transition: border-color .12s ease, color .12s ease;
+}
+
+.btn-contour:hover:not(:disabled) { border-color: var(--visa); color: var(--visa-fonce); }
+.btn-contour:disabled { opacity: .45; }
+
+.btn-contour-danger {
+    background: var(--surface);
+    border: 1px solid var(--ligne-forte);
+    color: var(--encre-3);
+    font-weight: 600;
+    font-size: .82rem;
+    padding: .32rem .75rem;
+    border-radius: var(--rayon-sm);
+}
+
+.btn-contour-danger:hover:not(:disabled) { border-color: var(--rouge); color: var(--rouge); background: var(--rouge-pale); }
+
+.btn-danger-plein {
+    background: var(--rouge);
+    border: 1px solid var(--rouge);
+    color: #fff;
+    font-weight: 600;
+    font-size: .82rem;
+    padding: .32rem .75rem;
+    border-radius: var(--rayon-sm);
+}
+
+.btn-danger-plein:hover:not(:disabled) { background: #921d16; color: #fff; }
+
+/* Bootstrap : réaligner le primaire sur le visa pour les composants restants. */
+.btn-primary {
+    --bs-btn-bg: var(--visa);
+    --bs-btn-border-color: var(--visa-fonce);
+    --bs-btn-hover-bg: var(--visa-fonce);
+    --bs-btn-hover-border-color: var(--visa-fonce);
+    --bs-btn-active-bg: var(--visa-fonce);
+    --bs-btn-active-border-color: var(--visa-fonce);
+    --bs-btn-disabled-bg: var(--visa);
+    --bs-btn-disabled-border-color: var(--visa-fonce);
+}
+
+.btn-outline-primary {
+    --bs-btn-color: var(--visa-fonce);
+    --bs-btn-border-color: var(--visa-bord);
+    --bs-btn-hover-bg: var(--visa);
+    --bs-btn-hover-border-color: var(--visa-fonce);
+    --bs-btn-active-bg: var(--visa-fonce);
+    --bs-btn-active-border-color: var(--visa-fonce);
+}
+
+/* ---------------------------------------------------------------- formulaires */
+
+.form-control, .form-select {
+    border-color: var(--ligne-forte);
+    border-radius: var(--rayon-sm);
+    color: var(--encre);
+}
+
+.form-control::placeholder { color: var(--encre-3); }
+
+.btn:focus-visible, .form-control:focus, .form-check-input:focus,
+.ps-onglet:focus-visible, .cabinet-tete:focus-visible {
     outline: none;
+    border-color: var(--visa);
+    box-shadow: 0 0 0 .2rem rgba(23, 114, 69, .18);
 }
 
-.valid.modified:not([type=checkbox]) {
-    outline: 1px solid #26b050;
+.form-check-input:checked {
+    background-color: var(--visa);
+    border-color: var(--visa-fonce);
 }
 
-.invalid {
-    outline: 1px solid #e50000;
+.ps-recherche { position: relative; }
+
+.ps-recherche > svg {
+    position: absolute;
+    left: .65rem;
+    top: 50%;
+    transform: translateY(-50%);
+    width: .95rem;
+    color: var(--encre-3);
+    pointer-events: none;
 }
 
-.validation-message {
-    color: #e50000;
+.ps-recherche > input { padding-left: 2.1rem; }
+
+/* ---------------------------------------------------------------- divers */
+
+.ps-vide {
+    border: 1.5px dashed var(--ligne-forte);
+    border-radius: var(--rayon);
+    padding: 1.6rem 1rem;
+    text-align: center;
+    color: var(--encre-3);
+    font-size: .9rem;
+    background: var(--surface-2);
 }
+
+.ps-vide .ps-vide-titre {
+    font-family: var(--fonte-display);
+    font-size: 1.05rem;
+    color: var(--encre-2);
+    margin-bottom: .2rem;
+}
+
+.ps-note-ok { color: var(--visa-fonce); font-size: .82rem; }
+.ps-note-ko { color: var(--rouge); font-size: .82rem; }
+.ps-note-discrete { color: var(--encre-3); font-size: .82rem; }
+
+.mono { font-family: var(--fonte-mono); font-variant-numeric: tabular-nums; }
+
+.erreur-message {
+    color: var(--rouge);
+    font-size: .86rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.alert-danger {
+    background: var(--rouge-pale);
+    border-color: var(--rouge-bord);
+    color: var(--rouge);
+}
+
+.alert-success {
+    background: var(--visa-pale);
+    border-color: var(--visa-bord);
+    color: var(--visa-fonce);
+}
+
+/* ---------------------------------------------------------------- reliquats Blazor */
+
+.content { padding-top: 1.1rem; }
+
+h1:focus { outline: none; }
+
+.valid.modified:not([type=checkbox]) { outline: 1px solid var(--visa); }
+
+.invalid { outline: 1px solid var(--rouge); }
+
+.validation-message { color: var(--rouge); }
 
 .blazor-error-boundary {
     background: url(data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNTYiIGhlaWdodD0iNDkiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIG92ZXJmbG93PSJoaWRkZW4iPjxkZWZzPjxjbGlwUGF0aCBpZD0iY2xpcDAiPjxyZWN0IHg9IjIzNSIgeT0iNTEiIHdpZHRoPSI1NiIgaGVpZ2h0PSI0OSIvPjwvY2xpcFBhdGg+PC9kZWZzPjxnIGNsaXAtcGF0aD0idXJsKCNjbGlwMCkiIHRyYW5zZm9ybT0idHJhbnNsYXRlKC0yMzUgLTUxKSI+PHBhdGggZD0iTTI2My41MDYgNTFDMjY0LjcxNyA1MSAyNjUuODEzIDUxLjQ4MzcgMjY2LjYwNiA1Mi4yNjU4TDI2Ny4wNTIgNTIuNzk4NyAyNjcuNTM5IDUzLjYyODMgMjkwLjE4NSA5Mi4xODMxIDI5MC41NDUgOTIuNzk1IDI5MC42NTYgOTIuOTk2QzI5MC44NzcgOTMuNTEzIDI5MSA5NC4wODE1IDI5MSA5NC42NzgyIDI5MSA5Ny4wNjUxIDI4OS4wMzggOTkgMjg2LjYxNyA5OUwyNDAuMzgzIDk5QzIzNy45NjMgOTkgMjM2IDk3LjA2NTEgMjM2IDk0LjY3ODIgMjM2IDk0LjM3OTkgMjM2LjAzMSA5NC4wODg2IDIzNi4wODkgOTMuODA3MkwyMzYuMzM4IDkzLjAxNjIgMjM2Ljg1OCA5Mi4xMzE0IDI1OS40NzMgNTMuNjI5NCAyNTkuOTYxIDUyLjc5ODUgMjYwLjQwNyA1Mi4yNjU4QzI2MS4yIDUxLjQ4MzcgMjYyLjI5NiA1MSAyNjMuNTA2IDUxWk0yNjMuNTg2IDY2LjAxODNDMjYwLjczNyA2Ni4wMTgzIDI1OS4zMTMgNjcuMTI0NSAyNTkuMzEzIDY5LjMzNyAyNTkuMzEzIDY5LjYxMDIgMjU5LjMzMiA2OS44NjA4IDI1OS4zNzEgNzAuMDg4N0wyNjEuNzk1IDg0LjAxNjEgMjY1LjM4IDg0LjAxNjEgMjY3LjgyMSA2OS43NDc1QzI2Ny44NiA2OS43MzA5IDI2Ny44NzkgNjkuNTg3NyAyNjcuODc5IDY5LjMxNzkgMjY3Ljg3OSA2Ny4xMTgyIDI2Ni40NDggNjYuMDE4MyAyNjMuNTg2IDY2LjAxODNaTTI2My41NzYgODYuMDU0N0MyNjEuMDQ5IDg2LjA1NDcgMjU5Ljc4NiA4Ny4zMDA1IDI1OS43ODYgODkuNzkyMSAyNTkuNzg2IDkyLjI4MzcgMjYxLjA0OSA5My41Mjk1IDI2My41NzYgOTMuNTI5NSAyNjYuMTE2IDkzLjUyOTUgMjY3LjM4NyA5Mi4yODM3IDI2Ny4zODcgODkuNzkyMSAyNjcuMzg3IDg3LjMwMDUgMjY2LjExNiA4Ni4wNTQ3IDI2My41NzYgODYuMDU0N1oiIGZpbGw9IiNGRkU1MDAiIGZpbGwtcnVsZT0iZXZlbm9kZCIvPjwvZz48L3N2Zz4=) no-repeat 1rem/1.8rem, #b32121;
@@ -43,18 +583,7 @@ h1:focus {
 }
 
     .blazor-error-boundary::after {
-        content: "An error has occurred."
+        content: "Une erreur s'est produite.";
     }
 
-.darker-border-checkbox.form-check-input {
-    border-color: #929292;
-}
-
-.form-floating > .form-control-plaintext::placeholder, .form-floating > .form-control::placeholder {
-    color: var(--bs-secondary-color);
-    text-align: end;
-}
-
-.form-floating > .form-control-plaintext:focus::placeholder, .form-floating > .form-control:focus::placeholder {
-    text-align: start;
-}
+.darker-border-checkbox.form-check-input { border-color: var(--ligne-forte); }

@@ -1,0 +1,72 @@
+/* Config — grille de cartes clients (le reste vient du système « Registre », app.css). */
+
+.grille-clients {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+    gap: .8rem;
+}
+
+/* Dans la grille : pas de marge sous les cartes (c'est le gap qui espace),
+   et le corps s'étire pour aligner les pieds de carte. */
+.grille-clients .ps-carte {
+    margin-bottom: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.grille-clients .ps-carte-corps {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+}
+
+/* Le nom du client est le lien principal de la carte : encre, pas de soulignement au repos. */
+.carte-client-lien {
+    color: var(--encre);
+    text-decoration: none;
+    font-size: 1.02rem;
+}
+
+.carte-client-lien:hover {
+    color: var(--visa-fonce);
+    text-decoration: underline;
+    text-decoration-color: var(--visa-bord);
+}
+
+/* Compteurs cabinets / dossiers. */
+.compteurs {
+    display: flex;
+    gap: 1.8rem;
+    margin-bottom: .55rem;
+}
+
+.compteur-valeur {
+    font-size: 1.55rem;
+    line-height: 1.15;
+    color: var(--encre);
+}
+
+.compteur-libelle {
+    font-size: .72rem;
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--encre-3);
+    margin-top: .1rem;
+}
+
+/* Pied de carte collé en bas, séparé du contenu par un filet. */
+.carte-pied {
+    margin-top: auto;
+    padding-top: .8rem;
+    border-top: 1px solid var(--ligne);
+}
+
+/* Carte d'ajout : bordure pointillée pour la distinguer des clients existants. */
+.carte-ajout {
+    border-style: dashed;
+    border-color: var(--ligne-forte);
+    box-shadow: none;
+    max-width: 36rem;
+}
