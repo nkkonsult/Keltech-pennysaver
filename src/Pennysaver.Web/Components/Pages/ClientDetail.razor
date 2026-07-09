@@ -221,6 +221,29 @@ else
         <p class="small text-danger mt-1">@_messageCabinet</p>
     }
 
+    @* ------------------------------ Options de sauvegarde ------------------------------ *@
+    <h2 class="h4 mt-5">Options de sauvegarde</h2>
+    <p class="text-muted small">Ces options s'appliquent à tous les dossiers du client. Enregistrement immédiat.</p>
+
+    <div style="max-width: 44rem;">
+        <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="opt-ged"
+                   @bind="_optGed" @bind:after="SauvegarderOptionsAsync" disabled="@_optionsEnCours" />
+            <label class="form-check-label" for="opt-ged">Sauvegarder la GED (fichiers déposés dans PennyLane)</label>
+            <div class="form-text">Désactivable si la volumétrie GED du client est trop importante.</div>
+        </div>
+        <div class="form-check mt-2">
+            <input class="form-check-input" type="checkbox" id="opt-grand-livre"
+                   @bind="_optGrandLivre" @bind:after="SauvegarderOptionsAsync" disabled="@_optionsEnCours" />
+            <label class="form-check-label" for="opt-grand-livre">Sauvegarder le grand livre analytique (xlsx par exercice)</label>
+            <div class="form-text">Complément du FEC, export natif PennyLane.</div>
+        </div>
+        @if (_optionsMessage is not null)
+        {
+            <p class="small mt-2 @(_optionsMessageOk ? "text-success" : "text-danger")">@_optionsMessage</p>
+        }
+    </div>
+
     @* ------------------------------ S3 ------------------------------ *@
     <h2 class="h4 mt-5">Stockage S3 (immuable)</h2>
     <p class="text-muted small">
@@ -300,6 +323,13 @@ else
     private string _nouveauCabinetToken = "";
     private string? _messageCabinet;
 
+    // Options de sauvegarde (GED / grand livre analytique) — persistées immédiatement au changement
+    private bool _optGed = true;
+    private bool _optGrandLivre = true;
+    private string? _optionsMessage;
+    private bool _optionsMessageOk;
+    private bool _optionsEnCours;
+
     // Formulaire S3 (les secrets restent write-only : jamais relus depuis la base vers ces champs)
     private string _s3Endpoint = "";
     private string _s3Region = "";
@@ -378,6 +408,12 @@ else
         _nouveauCabinetToken = "";
         _messageCabinet = null;
 
+        _optGed = true;
+        _optGrandLivre = true;
+        _optionsMessage = null;
+        _optionsMessageOk = false;
+        _optionsEnCours = false;
+
         _s3Endpoint = "";
         _s3Region = "";
         _s3Bucket = "";
@@ -425,6 +461,10 @@ else
             _s3Bucket = _s3?.Bucket ?? "";
             _s3PathStyle = _s3?.PathStyle ?? true;
             _s3RetentionJours = _s3?.RetentionJours?.ToString() ?? "";
+
+            // Options de sauvegarde : toujours réaffectées depuis le client courant (anti-fuite inter-clients).
+            _optGed = _client?.SauvegarderGed ?? true;
+            _optGrandLivre = _client?.SauvegarderGrandLivre ?? true;
             _erreur = null;
         }
         catch (Exception ex)
@@ -688,6 +728,66 @@ else
         catch (Exception ex)
         {
             _erreur = "Impossible d'enfiler les jobs : " + ex.Message;
+        }
+    }
+
+    // ------------------------------ Options de sauvegarde ------------------------------
+
+    /// <summary>Persiste immédiatement les options GED / grand livre au changement d'une case.
+    /// CLOISONNEMENT : l'Id du client est capturé au moment du clic ; si l'utilisateur navigue vers
+    /// un autre client pendant l'enregistrement, aucun état UI du nouveau client n'est écrasé.</summary>
+    private async Task SauvegarderOptionsAsync()
+    {
+        var idClient = Id;
+        var ged = _optGed;
+        var grandLivre = _optGrandLivre;
+        _optionsMessage = null;
+        _optionsMessageOk = false;
+        _optionsEnCours = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var client = await db.Clients.FirstOrDefaultAsync(c => c.Id == idClient);
+            if (client is null)
+            {
+                if (_idAffiche == idClient)
+                {
+                    _optionsMessage = "Client introuvable : options non enregistrées.";
+                }
+                return;
+            }
+            client.SauvegarderGed = ged;
+            client.SauvegarderGrandLivre = grandLivre;
+            await db.SaveChangesAsync();
+
+            if (_idAffiche == idClient)
+            {
+                // Snapshot local réaligné : il sert de valeur de repli si un enregistrement ultérieur échoue.
+                if (_client is not null)
+                {
+                    _client.SauvegarderGed = ged;
+                    _client.SauvegarderGrandLivre = grandLivre;
+                }
+                _optionsMessageOk = true;
+                _optionsMessage = "Options de sauvegarde enregistrées ✓.";
+            }
+        }
+        catch (Exception ex)
+        {
+            if (_idAffiche == idClient)
+            {
+                // Échec : l'affichage est réaligné sur les dernières valeurs réellement persistées.
+                _optGed = _client?.SauvegarderGed ?? true;
+                _optGrandLivre = _client?.SauvegarderGrandLivre ?? true;
+                _optionsMessage = "Erreur lors de l'enregistrement des options : " + ex.Message;
+            }
+        }
+        finally
+        {
+            if (_idAffiche == idClient)
+            {
+                _optionsEnCours = false;
+            }
         }
     }
 

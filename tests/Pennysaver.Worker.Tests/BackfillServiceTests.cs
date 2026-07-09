@@ -16,8 +16,10 @@ public class BackfillServiceTests : IDisposable
 
     private static readonly byte[] FecContenu = Encoding.UTF8.GetBytes("JournalCode\tJournalLib\t…");
     private static readonly byte[] PdfContenu = [0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34]; // %PDF-1.4
+    private static readonly byte[] XlsxContenu = [0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00]; // PK\x03\x04…
 
     private const string UrlFec = "https://s3.pennylane.example/fec-export";
+    private const string UrlAgl = "https://s3.pennylane.example/agl-export";
 
     private static string ShaHex(byte[] contenu) => Convert.ToHexStringLower(SHA256.HashData(contenu));
 
@@ -41,6 +43,13 @@ public class BackfillServiceTests : IDisposable
                 : new PlFecExportJob(42, statutFinal, null));
         _h.Firm.DownloadAsync(UrlFec, Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromResult<Stream>(new MemoryStream(FecContenu)));
+        // Grand livre analytique (activé par défaut sur le client) : job asynchrone prêt d'emblée.
+        _h.Firm.CreateAglExportAsync(100195, exercice.Start, exercice.Finish, Arg.Any<CancellationToken>())
+            .Returns(new PlFecExportJob(77, "pending", null));
+        _h.Firm.GetAglExportAsync(100195, 77, Arg.Any<CancellationToken>())
+            .Returns(new PlFecExportJob(77, "ready", UrlAgl));
+        _h.Firm.DownloadAsync(UrlAgl, Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult<Stream>(new MemoryStream(XlsxContenu)));
     }
 
     private void ConfigurerTelechargementPieces()
@@ -115,11 +124,11 @@ public class BackfillServiceTests : IDisposable
         // Manifest écrit.
         Assert.Contains(_h.Objets, o => o.Cle == StorageKeys.Manifest(prefix) && o.ContentType == "text/csv");
 
-        // RunReport Ok, NbPieces = 3, volume = FEC + 3 PDF.
+        // RunReport Ok, NbPieces = 3, volume = FEC + 3 PDF + grand livre analytique (flag par défaut).
         var report = verif.RunReports.Single(r => r.Id == reportId);
         Assert.Equal(RunStatut.Ok, report.Statut);
         Assert.Equal(3, report.NbPieces);
-        Assert.Equal(FecContenu.Length + 3L * PdfContenu.Length, report.VolumeOctets);
+        Assert.Equal(FecContenu.Length + 3L * PdfContenu.Length + XlsxContenu.Length, report.VolumeOctets);
         Assert.True(report.VolumeOctets > 0);
         Assert.NotNull(report.FinUtc);
         Assert.Null(report.Erreurs);
@@ -212,7 +221,10 @@ public class BackfillServiceTests : IDisposable
     public async Task Poll_fec_pending_pending_ready_telecharge_une_fois()
     {
         using var db = _h.Db.CreerContexte();
-        var (_, _, dossier) = _h.Semer(db);
+        var (client, _, dossier) = _h.Semer(db);
+        // Test focalisé sur le poll FEC : le grand livre analytique est désactivé pour ce client.
+        client.SauvegarderGrandLivre = false;
+        db.SaveChanges();
         var exercice = new PlFiscalYear(1, new DateOnly(2023, 1, 1), new DateOnly(2023, 12, 31), "closed");
         _h.Firm.GetFiscalYearsAsync(100195, Arg.Any<CancellationToken>())
             .Returns(new List<PlFiscalYear> { exercice });

@@ -75,19 +75,70 @@ internal static class PlJsonParser
         return resultat;
     }
 
-    // ---------- Export FEC : forme plate OU enveloppée sous "fec_export" ----------
+    // ---------- Exports asynchrones : forme plate OU enveloppée ----------
+    // FEC : enveloppe "fec_export". AGL : forme PLATE constatée (docs/03 §9),
+    // enveloppe "analytical_general_ledger_export" tolérée par symétrie avec le FEC.
 
-    public static PlFecExportJob FecExportJob(JsonElement racine)
+    public static PlFecExportJob FecExportJob(JsonElement racine) =>
+        ExportJob(racine, "fec_export");
+
+    public static PlFecExportJob AglExportJob(JsonElement racine) =>
+        ExportJob(racine, "analytical_general_ledger_export");
+
+    private static PlFecExportJob ExportJob(JsonElement racine, string nomEnveloppe)
     {
         var e = racine;
         if (racine.ValueKind == JsonValueKind.Object
-            && racine.TryGetProperty("fec_export", out var enveloppe)
+            && racine.TryGetProperty(nomEnveloppe, out var enveloppe)
             && enveloppe.ValueKind == JsonValueKind.Object)
         {
             e = enveloppe;
         }
 
         return new PlFecExportJob(LireLong(e, "id"), LireString(e, "status"), LireString(e, "file_url"));
+    }
+
+    // ---------- GED dms/files : { items, has_more, next_cursor } (docs/03 §9) ----------
+
+    public static PlCursorPage<PlDmsFile> DmsFilesPage(JsonElement racine)
+    {
+        var items = new List<PlDmsFile>();
+        if (racine.ValueKind == JsonValueKind.Object
+            && racine.TryGetProperty("items", out var tableau)
+            && tableau.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var e in tableau.EnumerateArray())
+            {
+                items.Add(DmsFile(e));
+            }
+        }
+
+        var hasMore = racine.ValueKind == JsonValueKind.Object
+                      && racine.TryGetProperty("has_more", out var hm)
+                      && hm.ValueKind == JsonValueKind.True;
+
+        return new PlCursorPage<PlDmsFile>(items, hasMore, LireString(racine, "next_cursor"));
+    }
+
+    private static PlDmsFile DmsFile(JsonElement e)
+    {
+        // "parent_folder" : objet imbriqué {id} → ParentFolderId nullable.
+        long? parentFolderId = null;
+        if (e.ValueKind == JsonValueKind.Object
+            && e.TryGetProperty("parent_folder", out var dossier)
+            && dossier.ValueKind == JsonValueKind.Object)
+        {
+            parentFolderId = LireLongOuNull(dossier, "id");
+        }
+
+        return new PlDmsFile(
+            LireLong(e, "id"),
+            LireString(e, "name"),
+            LireString(e, "path"),
+            parentFolderId,
+            LireString(e, "url"),
+            LireDateTimeOffset(e, "created_at"),
+            LireDateTimeOffset(e, "updated_at"));
     }
 
     // ---------- Écriture comptable ----------
@@ -153,7 +204,9 @@ internal static class PlJsonParser
 
     // ---------- Helpers tolérants ----------
 
-    private static long LireLong(JsonElement e, string nom)
+    private static long LireLong(JsonElement e, string nom) => LireLongOuNull(e, nom) ?? 0;
+
+    private static long? LireLongOuNull(JsonElement e, string nom)
     {
         if (e.ValueKind == JsonValueKind.Object && e.TryGetProperty(nom, out var v))
         {
@@ -169,7 +222,7 @@ internal static class PlJsonParser
             }
         }
 
-        return 0;
+        return null;
     }
 
     private static string? LireString(JsonElement e, string nom)

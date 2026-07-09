@@ -10,6 +10,7 @@ public class PennysaverDbContext(DbContextOptions<PennysaverDbContext> options) 
     public DbSet<Dossier> Dossiers => Set<Dossier>();
     public DbSet<S3Config> S3Configs => Set<S3Config>();
     public DbSet<PieceIndex> PiecesIndex => Set<PieceIndex>();
+    public DbSet<GedIndex> GedIndexes => Set<GedIndex>();
     public DbSet<Checkpoint> Checkpoints => Set<Checkpoint>();
     public DbSet<RunReport> RunReports => Set<RunReport>();
 
@@ -49,6 +50,15 @@ public class PennysaverDbContext(DbContextOptions<PennysaverDbContext> options) 
             e.HasIndex(x => new { x.DossierId, x.PlLedgerEntryId }).IsUnique();
             e.Property(x => x.Montant).HasPrecision(18, 2);
             e.Property(x => x.PieceRef).HasMaxLength(100);
+            e.Property(x => x.Sha256).HasMaxLength(64);
+        });
+
+        b.Entity<GedIndex>(e =>
+        {
+            e.HasOne(x => x.Dossier).WithMany()
+                .HasForeignKey(x => x.DossierId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.DossierId, x.PlFileId }).IsUnique();
+            e.Property(x => x.Nom).HasMaxLength(300);
             e.Property(x => x.Sha256).HasMaxLength(64);
         });
 

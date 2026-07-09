@@ -90,6 +90,12 @@ namespace Pennysaver.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<bool>("SauvegarderGed")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("SauvegarderGrandLivre")
+                        .HasColumnType("boolean");
+
                     b.HasKey("Id");
 
                     b.ToTable("Clients");
@@ -130,6 +136,53 @@ namespace Pennysaver.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("Dossiers");
+                });
+
+            modelBuilder.Entity("Pennysaver.Core.Entities.GedIndex", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Chemin")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("DossierId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Nom")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<long>("PlFileId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset?>("PlUpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("S3Key")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("SauvegardeLeUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long>("TailleOctets")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DossierId", "PlFileId")
+                        .IsUnique();
+
+                    b.ToTable("GedIndexes");
                 });
 
             modelBuilder.Entity("Pennysaver.Core.Entities.PieceIndex", b =>
@@ -304,6 +357,17 @@ namespace Pennysaver.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Cabinet");
+                });
+
+            modelBuilder.Entity("Pennysaver.Core.Entities.GedIndex", b =>
+                {
+                    b.HasOne("Pennysaver.Core.Entities.Dossier", "Dossier")
+                        .WithMany()
+                        .HasForeignKey("DossierId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Dossier");
                 });
 
             modelBuilder.Entity("Pennysaver.Core.Entities.PieceIndex", b =>

@@ -184,6 +184,35 @@ public class SauvegardeReelleTests(ITestOutputHelper sortie)
 
         Assert.Contains(objets, o => o.Key.EndsWith("manifest/pieces_index.csv"));
 
+        // --- GED (docs/03 §9) : fichiers DMS miroités sous ged/, index peuplé ---
+        var ged = objets.Where(o => o.Key.Contains("/ged/")).ToList();
+        sortie.WriteLine($"GED : {ged.Count} objets sous ged/ (le dossier test en portait 48 au 09/07/2026)");
+        Assert.True(ged.Count >= 10, "trop peu de fichiers GED sauvegardés — le dossier 100195 en avait 48");
+        await using (var scopeGed = sp.CreateAsyncScope())
+        {
+            var db = scopeGed.ServiceProvider.GetRequiredService<PennysaverDbContext>();
+            var lignes = await db.GedIndexes.Where(g => g.DossierId == dossierId).ToListAsync(ct.Token);
+            Assert.Equal(ged.Count, lignes.Count);
+            Assert.All(lignes, l =>
+            {
+                Assert.Equal(64, l.Sha256.Length);
+                Assert.False(string.IsNullOrWhiteSpace(l.Chemin));
+            });
+            sortie.WriteLine($"GedIndex : {lignes.Count} lignes, sha256 et chemins GED remplis");
+        }
+        Assert.Contains(objets, o => o.Key.EndsWith("manifest/ged_index.csv"));
+
+        // --- Grand livre analytique : un xlsx par exercice ciblé ---
+        var agl = objets.FirstOrDefault(o => o.Key.Contains("/2023/grand_livre_") && o.Key.EndsWith(".xlsx"));
+        Assert.True(agl is not null, "grand livre analytique 2023 absent de MinIO");
+        using (var rep = await s3Direct.GetObjectAsync(bucket, agl!.Key, ct.Token))
+        {
+            var magic = new byte[4];
+            await rep.ResponseStream.ReadExactlyAsync(magic, ct.Token);
+            Assert.Equal(new byte[] { 0x50, 0x4B, 0x03, 0x04 }, magic); // xlsx = zip
+        }
+        sortie.WriteLine($"Grand livre vérifié : {agl.Key} ({agl.Size} o, magic PK zip/xlsx)");
+
         // --- WORM : l'objet FEC doit porter une rétention Object Lock COMPLIANCE ---
         var retention = await s3Direct.GetObjectRetentionAsync(new GetObjectRetentionRequest { BucketName = bucket, Key = fec.Key }, ct.Token);
         Assert.Equal(ObjectLockRetentionMode.Compliance, retention.Retention.Mode);

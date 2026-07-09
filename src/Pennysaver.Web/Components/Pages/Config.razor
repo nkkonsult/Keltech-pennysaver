@@ -31,6 +31,7 @@ else
                     <th>Actif</th>
                     <th class="text-end">Cabinets</th>
                     <th class="text-end">Dossiers</th>
+                    <th class="text-center">GED</th>
                     <th>S3</th>
                     <th></th>
                 </tr>
@@ -52,6 +53,16 @@ else
                         </td>
                         <td class="text-end">@c.NbCabinets</td>
                         <td class="text-end">@c.NbDossiers</td>
+                        <td class="text-center">
+                            @if (c.Ged)
+                            {
+                                <span class="text-success" title="GED sauvegardée">✓</span>
+                            }
+                            else
+                            {
+                                <span class="text-muted" title="GED non sauvegardée">—</span>
+                            }
+                        </td>
                         <td>
                             @if (c.S3Configure)
                             {
@@ -109,7 +120,7 @@ else
 }
 
 @code {
-    private sealed record ClientRow(Guid Id, string Nom, bool Actif, int NbCabinets, int NbDossiers, bool S3Configure);
+    private sealed record ClientRow(Guid Id, string Nom, bool Actif, int NbCabinets, int NbDossiers, bool Ged, bool S3Configure);
 
     private List<ClientRow>? _clients;
     private string? _erreur;
@@ -136,6 +147,7 @@ else
                     c.Actif,
                     c.Cabinets.Count,
                     c.Cabinets.SelectMany(k => k.Dossiers).Count(),
+                    c.SauvegarderGed,
                     c.S3Config != null))
                 .ToListAsync();
             _erreur = null;

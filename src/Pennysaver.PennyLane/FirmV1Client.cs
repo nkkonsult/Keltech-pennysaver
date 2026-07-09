@@ -44,25 +44,8 @@ public sealed class FirmV1Client : IFirmV1Client
 
     public async Task<PlFecExportJob> CreateFecExportAsync(long companyId, DateOnly periodStart, DateOnly periodEnd, CancellationToken ct = default)
     {
-        // ATTENTION (prouvé POC) : tout paramètre body inconnu → 400. On n'envoie RIEN d'autre.
-        var corps = JsonSerializer.Serialize(new Dictionary<string, string>
-        {
-            ["period_start"] = periodStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            ["period_end"] = periodEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-        });
-
-        var url = $"{_base}/companies/{companyId}/exports/fecs";
-        using var reponse = await HttpRetryExecutor.SendAsync(
-            _api, _limiteur, _options,
-            () =>
-            {
-                var requete = CreerRequeteApi(HttpMethod.Post, url);
-                requete.Content = new StringContent(corps, Encoding.UTF8, "application/json");
-                return requete;
-            },
-            HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
-
-        using var doc = await ParserAsync(reponse, ct).ConfigureAwait(false);
+        using var doc = await PosterExportAsync(
+            $"{_base}/companies/{companyId}/exports/fecs", periodStart, periodEnd, ct).ConfigureAwait(false);
         return PlJsonParser.FecExportJob(doc.RootElement);
     }
 
@@ -70,6 +53,33 @@ public sealed class FirmV1Client : IFirmV1Client
     {
         using var doc = await ObtenirJsonAsync($"{_base}/companies/{companyId}/exports/fecs/{exportId}", ct).ConfigureAwait(false);
         return PlJsonParser.FecExportJob(doc.RootElement);
+    }
+
+    public async Task<PlCursorPage<PlDmsFile>> GetDmsFilesPageAsync(long companyId, string? cursor, int limit = 100, CancellationToken ct = default)
+    {
+        var url = $"{_base}/companies/{companyId}/dms/files?limit={limit}";
+        if (!string.IsNullOrEmpty(cursor))
+        {
+            url += $"&cursor={Uri.EscapeDataString(cursor)}";
+        }
+
+        using var doc = await ObtenirJsonAsync(url, ct).ConfigureAwait(false);
+        return PlJsonParser.DmsFilesPage(doc.RootElement);
+    }
+
+    public async Task<PlFecExportJob> CreateAglExportAsync(long companyId, DateOnly periodStart, DateOnly periodEnd, CancellationToken ct = default)
+    {
+        // NE PAS envoyer "mode" (optionnel, défaut in_line) — prouvé le 09/07/2026 (docs/03 §9).
+        using var doc = await PosterExportAsync(
+            $"{_base}/companies/{companyId}/exports/analytical_general_ledgers", periodStart, periodEnd, ct).ConfigureAwait(false);
+        return PlJsonParser.AglExportJob(doc.RootElement);
+    }
+
+    public async Task<PlFecExportJob> GetAglExportAsync(long companyId, long exportId, CancellationToken ct = default)
+    {
+        using var doc = await ObtenirJsonAsync(
+            $"{_base}/companies/{companyId}/exports/analytical_general_ledgers/{exportId}", ct).ConfigureAwait(false);
+        return PlJsonParser.AglExportJob(doc.RootElement);
     }
 
     public async Task<PlPage<PlLedgerEntry>> GetLedgerEntriesPageAsync(long companyId, int page, int perPage, CancellationToken ct = default)
@@ -98,6 +108,29 @@ public sealed class FirmV1Client : IFirmV1Client
 
         // La réponse n'est pas disposée ici : fermer le Stream retourné libère la connexion.
         return await reponse.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>POST d'un export asynchrone (FEC ou AGL) : corps STRICTEMENT {period_start, period_end}.
+    /// ATTENTION (prouvé POC) : tout paramètre body inconnu → 400. On n'envoie RIEN d'autre.</summary>
+    private async Task<JsonDocument> PosterExportAsync(string url, DateOnly periodStart, DateOnly periodEnd, CancellationToken ct)
+    {
+        var corps = JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["period_start"] = periodStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["period_end"] = periodEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        });
+
+        using var reponse = await HttpRetryExecutor.SendAsync(
+            _api, _limiteur, _options,
+            () =>
+            {
+                var requete = CreerRequeteApi(HttpMethod.Post, url);
+                requete.Content = new StringContent(corps, Encoding.UTF8, "application/json");
+                return requete;
+            },
+            HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
+
+        return await ParserAsync(reponse, ct).ConfigureAwait(false);
     }
 
     private async Task<JsonDocument> ObtenirJsonAsync(string url, CancellationToken ct)

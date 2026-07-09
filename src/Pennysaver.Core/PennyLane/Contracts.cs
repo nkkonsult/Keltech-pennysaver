@@ -27,6 +27,20 @@ public sealed record PlLedgerEntry(
 /// isolée ici, seul le client change).</summary>
 public sealed record PlPage<T>(IReadOnlyList<T> Items, int? TotalItems, int? CurrentPage, int? TotalPages);
 
+/// <summary>Page à curseur (GED dms/files notamment) : { items, has_more, next_cursor }.</summary>
+public sealed record PlCursorPage<T>(IReadOnlyList<T> Items, bool HasMore, string? NextCursor);
+
+/// <summary>Fichier GED (docs/03 §9). Path = arborescence d'origine (« /Dossier annuel/… »).
+/// Url = présignée ActiveStorage, expire ~30 min : télécharger dans la foulée, sans Authorization.</summary>
+public sealed record PlDmsFile(
+    long Id,
+    string? Name,
+    string? Path,
+    long? ParentFolderId,
+    string? Url,
+    DateTimeOffset? CreatedAt,
+    DateTimeOffset? UpdatedAt);
+
 /// <summary>Item de changelog v2. Id = id de la RESSOURCE concernée (pas de l'événement).
 /// Operation : "insert" | "update" | "delete" (delete prévu par le modèle, jamais observé sur le compte test).</summary>
 public sealed record PlChangelogItem(long Id, string? Operation, DateTimeOffset? CreatedAt, DateTimeOffset? UpdatedAt, DateTimeOffset? ProcessedAt);
@@ -66,6 +80,12 @@ public interface IFirmV1Client
     Task<PlPage<PlLedgerEntry>> GetLedgerEntriesPageAsync(long companyId, int page, int perPage, CancellationToken ct = default);
     /// <summary>Snapshot brut d'une ressource de paramétrage : "journals", "ledger_accounts", "bank_accounts".</summary>
     Task<JsonDocument> GetRawAsync(long companyId, string resource, CancellationToken ct = default);
+    /// <summary>GED : GET /companies/{id}/dms/files (curseur). Prouvé le 09/07/2026 (docs/03 §9).</summary>
+    Task<PlCursorPage<PlDmsFile>> GetDmsFilesPageAsync(long companyId, string? cursor, int limit = 100, CancellationToken ct = default);
+    /// <summary>Grand livre analytique : POST /companies/{id}/exports/analytical_general_ledgers
+    /// {period_start, period_end} → job asynchrone (même modèle que le FEC), fichier xlsx.</summary>
+    Task<PlFecExportJob> CreateAglExportAsync(long companyId, DateOnly periodStart, DateOnly periodEnd, CancellationToken ct = default);
+    Task<PlFecExportJob> GetAglExportAsync(long companyId, long exportId, CancellationToken ct = default);
     /// <summary>Télécharge une URL présignée (file_url FEC ou attachment.url) — SANS header Authorization
     /// (prouvé POC). L'URL expire en 30 min : consommer dans la foulée, jamais stocker pour plus tard.</summary>
     Task<Stream> DownloadAsync(string presignedUrl, CancellationToken ct = default);

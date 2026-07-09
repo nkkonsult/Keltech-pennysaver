@@ -77,6 +77,33 @@ public static class StorageKeys
     public static string Parametrage(string dossierPrefix, string resource)
         => $"{dossierPrefix}/parametrage/{resource}.json";
 
+    /// <summary>Grand livre analytique d'un exercice (xlsx, export natif PennyLane).</summary>
+    public static string GrandLivre(string dossierPrefix, DateOnly start, DateOnly end)
+        => string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{dossierPrefix}/{start.Year}/grand_livre_{start:yyyy-MM-dd}_{end:yyyy-MM-dd}.xlsx");
+
+    /// <summary>Fichier GED : miroir de l'arborescence d'origine sous ged/, nom suffixé par l'id
+    /// PennyLane (unicité par construction). Extension héritée du nom ou de l'URL, fallback .bin.</summary>
+    public static string Ged(string dossierPrefix, string? gedPath, string? name, long plFileId, string? urlPourExtension)
+    {
+        var segments = (gedPath ?? "").Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Select(Slug.Make).Where(s => s.Length > 0);
+        var dossierGed = string.Join('/', segments);
+        var ext = Path.GetExtension(name ?? "");
+        if (string.IsNullOrEmpty(ext))
+        {
+            var urlPath = urlPourExtension?.Split('?')[0] ?? "";
+            ext = Path.GetExtension(urlPath);
+        }
+        if (string.IsNullOrEmpty(ext) || ext.Length > 10) ext = ".bin";
+        var baseName = Slug.FileName(Path.GetFileNameWithoutExtension(name ?? "") is { Length: > 0 } n ? n : "fichier");
+        var prefixe = dossierGed.Length > 0 ? $"{dossierPrefix}/ged/{dossierGed}" : $"{dossierPrefix}/ged";
+        return $"{prefixe}/{baseName}__{plFileId}{ext.ToLowerInvariant()}";
+    }
+
+    public static string GedManifest(string dossierPrefix)
+        => $"{dossierPrefix}/manifest/ged_index.csv";
+
     public static string Manifest(string dossierPrefix)
         => $"{dossierPrefix}/manifest/pieces_index.csv";
 

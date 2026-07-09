@@ -52,6 +52,8 @@ public sealed class Harnais : IDisposable
             .Returns(new List<PlFiscalYear>());
         Firm.GetLedgerEntriesPageAsync(Arg.Any<long>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(new PlPage<PlLedgerEntry>([], 0, 1, 1));
+        Firm.GetDmsFilesPageAsync(Arg.Any<long>(), Arg.Any<string?>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(new PlCursorPage<PlDmsFile>([], false, null));
         V2.GetChangelogPageAsync(Arg.Any<long>(), Arg.Any<string>(), Arg.Any<DateTimeOffset?>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(new PlChangelogPage([], false, null));
     }
